@@ -1,0 +1,22 @@
+node_modules/
+coverage/
+*.tgz
+*.log
+.DS_Store
+Thumbs.db
+/.hfx-local.json
+/client.js
+/.hfx-local.json.*.tmp
+/client.js.*.tmp
+
+# Local development records, personal media and credentials
+/WORKLOG.md
+/.local/
+*.mp3
+*.wav
+*.flac
+*.ogg
+*.m4a
+*.hfx.json
+.env
+.env.*

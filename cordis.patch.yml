@@ -1,0 +1,4 @@
+- insert:
+    - id: harnessfx-player
+      name: dsh-harnessfx-player
+      config: {}
