@@ -1,5 +1,7 @@
 # HarnessFX Player
 
+![HarnessFX 波形標誌](assets/brand/HarnessFX-Banner.png)
+
 [![CI](https://github.com/ANDERSON131A/HarnessFX-/actions/workflows/ci.yml/badge.svg)](https://github.com/ANDERSON131A/HarnessFX-/actions/workflows/ci.yml) · [MIT](LICENSE) · [回報問題](https://github.com/ANDERSON131A/HarnessFX-/issues/new/choose)
 
 在 DeepSeek Harness（DSH）裡，用聲音分辨助手正在思考、執行工具、等待授權，還是已經完成。播放器直接在 DSH 客戶端運作，不必另開網頁、啟動音效伺服器或下載音效包。
