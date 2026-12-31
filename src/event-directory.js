@@ -32,6 +32,7 @@ function EventDirectory({lang,routing,saveNotice}) {
   const [title,slots,interfaces,search,all,defined,reserved,derived,empty,notice,categories] = directoryLabels[lang] || directoryLabels['zh-TW'];
   const [live,preset,custom,original,mute,sound,volume,cooldown,preview,reset,selectCue,reference] = editorLabels[lang] || editorLabels['zh-TW'];
   const [selected,setSelected] = React.useState(null);
+  const [autoLabel,synthLabel,hint]=lang==='en' ? ['Extend built-in sounds','Synthesized for this event','Adds sounds to connected events. Custom assignments and mutes take priority.'] : lang==='zh-CN' ? ['扩展内置音效','专属合成音','为已接入的事件补音，保留自定义与静音。'] : ['擴充內建音效','專屬合成音','為已接入的事件補音，保留自訂與靜音。'];
   const [query,setQuery] = React.useState('');
   const [mode,setMode] = React.useState(0);
   const [filter,setFilter] = React.useState(0);
@@ -59,8 +60,8 @@ function EventDirectory({lang,routing,saveNotice}) {
     const active = routing?.supported.has(r.id);
     const editing = selected===r.id;
     const update = patch => routing.change(r.id,{...rule,...patch});
-    const cue = rule.cue==='default' ? r.id : rule.cue;
-    const playable = CUES.includes(cue);
+    const cue = rule.cue==='default' ? (r.defined ? r.id : 'synth') : rule.cue;
+    const playable = cue==='synth' || CUES.includes(cue);
     const muted = rule.cue==='mute';
     const label = lang==='en' ? r.id.replace(/[_.]/g,' ') : r.label;
     const optionStyle = {background:'Canvas',color:'CanvasText'};
@@ -72,13 +73,15 @@ function EventDirectory({lang,routing,saveNotice}) {
         h('small',{style:{marginLeft:'auto',opacity:active?1:.7}},changed?`${muted?mute:rule.cue==='default'?custom:rule.cue} · `:'',active?live:preset)),
       editing && routing && h('div',{style:{display:'grid',gap:10,padding:'10px 6px',gridTemplateColumns:'minmax(0,1fr)'}},
         h('label',{style:flex},sound,h('select',{value:rule.cue,style:{...control,flex:1},onChange:e=>update({cue:e.target.value})},
-          ['default','mute',...CUES].map(id=>{
+          ['default','synth','mute',...CUES].map(id=>{
+            if(id==='synth')return h('option',{key:id,value:id,style:optionStyle},synthLabel);
             const name = lang==='en' ? id : eventIndex[0].find(x=>x.id===id)?.label;
             return h('option',{key:id,value:id,style:optionStyle},id==='default'?original:id==='mute'?mute:name && name!==id?`${name} · ${id}`:id);
           }))),
         h('label',{style:flex},volume,h('input',{type:'range',min:0,max:100,step:1,disabled:muted,style:{flex:1,minWidth:40},value:Math.round(rule.gain*100),onChange:e=>update({gain:+e.target.value/100})}),`${Math.round(rule.gain*100)}%`),
         h('label',{style:flex},cooldown,h('input',{type:'number',min:0,max:60000,step:1,disabled:muted,style:{...control,width:90},value:rule.cooldown,onChange:e=>update({cooldown:Math.max(0,Math.min(60000,Math.round(+e.target.value)||0))})})),
-        h('div',{style:flex},h('button',{type:'button',disabled:!playable,style:palette(false),onClick:()=>playable && routing.preview(cue,rule.gain)},preview),
+        h('div',{style:flex},h('button',{type:'button',disabled:!playable,style:palette(false),onClick:()=>playable && routing.preview(cue,rule.gain,r.id)},cue==='synth'?`${preview} · ${synthLabel}`:preview),
+          cue!=='synth' && h('button',{type:'button',style:palette(false),onClick:()=>routing.preview('synth',rule.gain,r.id)},`${preview} · ${synthLabel}`),
           h('button',{type:'button',disabled:!changed,style:palette(false),onClick:()=>routing.change(r.id,{...originalEventRule})},reset),
           !playable && !muted && h('small',null,selectCue))));
   }
@@ -86,6 +89,7 @@ function EventDirectory({lang,routing,saveNotice}) {
     h('summary',{style:summary},title,' · ',eventIndex[0].length),
     expanded && h('div',{style:{display:'grid',gridTemplateColumns:'minmax(0,1fr)',gap:9,paddingBottom:10}},
       h('small',null,mode?reference:notice),
+      !mode && routing && h('div',{style:flex},h('button',{type:'button','aria-pressed':!!routing.expanded,style:palette(routing.expanded),onClick:routing.toggle},`${autoLabel} · ${routing.expanded?'ON':'OFF'}`),h('small',null,hint)),
       !mode && saveNotice && h('small',{role:'status'},saveNotice),
       h('div',{style:flex},[slots,interfaces].map((text,i)=>h('button',{key:i,type:'button',style:palette(mode===i),'aria-pressed':mode===i,onClick:()=>setMode(i)},`${text} · ${eventIndex[i].length}`))),
       h('div',{style:flex},h('input',{type:'search',value:query,placeholder:search,'aria-label':search,onChange:e=>setQuery(e.target.value),style:{...control,flex:'1 1 170px'}}),

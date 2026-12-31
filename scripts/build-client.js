@@ -24,7 +24,7 @@ const modules = [transform(pack), `const { importStarter } = (() => {\n${transfo
 if (/^\s*(?:import|export)\s/m.test(modules)) throw new Error('Unsupported module syntax');
 export async function bundle(config) {
   const local = await deployment(config);
-  const routes = await Promise.all(['rules','event-routing','live-client'].map(async name => transform(await readFile(resolve(root,`src/${name}.js`),'utf8'))));
+  const routes = await Promise.all(['rules','event-routing','live-client','synthetic'].map(async name => transform(await readFile(resolve(root,`src/${name}.js`),'utf8'))));
   routes.push(`const liveIds = ${JSON.stringify(liveIds)};`);
   return client.replace(marker, () => `${marker}\n${modules}\n${routes.join('\n')}\nconst eventSlots = ${JSON.stringify(slots)};\nconst eventIds = eventSlots.map(row=>row[1]);\nconst renderSettings = (() => {\n${transform(view)}\nreturn renderSettings;\n})();\nconst localDefaults = ${JSON.stringify(local)};\n`);
 }

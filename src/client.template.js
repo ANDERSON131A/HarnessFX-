@@ -76,7 +76,7 @@ window.__ModuleLoader__.load({
         let loadEpoch = 0;
         let status = 'noFile';
         let partial = false, personal = false, customPack = false;
-        const options = { mode: 'active', limit: MAX_SESSIONS, otherCues: false, monitor: false };
+        const options = { mode: 'active', limit: MAX_SESSIONS, otherCues: false, monitor: false, expandedSounds:false };
         const validOption = (key, value) => key === 'mode' ? ['active','focused','all'].includes(value)
           : key === 'limit' ? [1,4,8].includes(value) : typeof value === 'boolean';
         let focused = null, phase = null, overflow = 0, chosen = new Map();
@@ -124,6 +124,8 @@ window.__ModuleLoader__.load({
         }
         const version = key => localDefaults.keys[key] ?? '';
         const eventRules = createEventRules(eventIds, CUES);
+        const synthetic = createSynthBank(eventIds);
+        let lastAuto = -Infinity;
         const wired = new Set([...supportedEvents,...liveIds,'approval_reminder','theme_change','locale_change','session_status','session_add','session_remove']);
         let liveStatus = 'idle';
         const live = createLiveClient({keys:liveIds,status(value){liveStatus=value; if(!disposed) notify();},
@@ -135,14 +137,20 @@ window.__ModuleLoader__.load({
           }});
         function syncLive(){
           const rules = eventRules.snapshot();
-          const wanted = enabled && !muted && !disposed && liveIds.some(id=>rules[id]?.gain > 0 && CUES.includes(rules[id].cue));
+          const wanted = enabled && !muted && !disposed && (options.expandedSounds || liveIds.some(id=>rules[id]?.gain > 0 && (rules[id].cue==='synth'||CUES.includes(rules[id].cue))));
           live.follow(wanted ? [...sessions.keys()].filter(id=>chosen.has(id)) : []);
         }
         function notifyEvent(ids, base, signal) {
           if (muted || !enabled || disposed || signal?.aborted) return;
-          const sound = eventRules.resolve(ids, base);
+          const sound = eventRules.resolve(ids, base, options.expandedSounds);
           if (!sound) return;
-          player.play(sound.cue,sound.gain).then(result => {
+          const synth = sound.id && synthetic(sound.id);
+          if (synth && options.expandedSounds && !eventRules.snapshot()[sound.id] && synth.cue==='read') {
+            const time=Date.now();
+            if (time-lastAuto<180) return;
+            lastAuto=time;
+          }
+          player.play(synth?.cue ?? sound.cue,{gain:sound.gain,synth}).then(result => {
             if (disposed || signal?.aborted || !enabled) return;
             if (result.status === 'played') { played++; notifyActivity(); }
             if (result.status === 'playback-error') fail('blocked');
@@ -380,7 +388,7 @@ window.__ModuleLoader__.load({
                 if (audible && !muted && (outcome.accepted || !['turn/start','turn/end','tool/call','tool/result','approval/decided','compaction/start','compaction/end'].includes(frame.event.type))) {
                   const ids = eventCandidates(frame.event,outcome.cue);
                   // The real request supersedes the legacy tool-name approximation.
-                  if (liveStatus === 'ready' && ids.includes('question') && CUES.includes(eventRules.snapshot().question?.cue)) continue;
+                  if (liveStatus === 'ready' && ids.includes('question') && (options.expandedSounds || ['synth',...CUES].includes(eventRules.snapshot().question?.cue))) continue;
                   notifyEvent(ids,outcome.cue,controller.signal);
                 }
               }
@@ -561,6 +569,7 @@ window.__ModuleLoader__.load({
         function setOption(key,value) {
           if (!Object.hasOwn(options,key) || !validOption(key,value)) return;
           options[key] = value; remember(key,value);
+          if (key === 'expandedSounds') syncLive();
           if (key === 'monitor') viewListeners.forEach(update => update());
           if (enabled && ['mode','limit'].includes(key)) {
             if (options.mode === 'focused') stopAllSessions();
@@ -583,12 +592,14 @@ window.__ModuleLoader__.load({
           if (props.view === 'summary') {
             return h('span', { style: { fontSize: '0.9em' } }, selected ? t(enabled ? status : status === 'disabled' ? 'disabled' : status) : t('noFile'));
           }
-          async function previewCue(cue,gain=1) {
-            if (muted || disposed || loading || !CUES.includes(cue)) return;
-            stopPreview(); const result = await player.playPreview(cue,gain);
+          async function previewCue(cue,gain=1,id) {
+            if (muted || disposed || loading) return;
+            const synth = cue==='synth' ? synthetic(id) : null;
+            if (!synth && !CUES.includes(cue)) return;
+            stopPreview(); const result = await player.playPreview(synth?.cue ?? cue,{gain,synth});
             if (!disposed) { feedback = result.status === 'played' ? '' : t(result.status === 'playback-error' ? 'blocked' : 'unsupported'); notify(); }
           }
-          const routing = {rules:eventRules.snapshot(),supported:wired,preview:previewCue,
+          const routing = {rules:eventRules.snapshot(),supported:wired,preview:previewCue, expanded:options.expandedSounds,toggle:()=>setOption('expandedSounds',!options.expandedSounds),
             change(id,rule) {
               if (!eventRules.set(id,rule)) return;
               remember('eventRules',eventRules.snapshot(),true); syncLive(); notify();
