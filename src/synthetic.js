@@ -67,6 +67,7 @@ for (const [cue, aliases] of Object.entries({
 }
 
 export function classicCue(id) { return classicAliases.get(id) ?? null; }
+export function isKeyStroke(id) { return id==='typing'||id==='ui_typing'; }
 
 // Original motifs in D major pentatonic. Each number is a scale degree from D3;
 // families share voicings so overlapping requests do not produce arbitrary glides.
@@ -92,6 +93,7 @@ export function synthVoice(id) {
     : /^(agent|agent_return|start|online|retry)$/.test(source) ? 'keys' : 'wood';
   let hash = 2166136261;
   for (const ch of id) hash = Math.imul(hash ^ ch.charCodeAt(0),16777619) >>> 0;
+  if(isKeyStroke(id))return {cue,hash,family:'mahjong',seconds:.084,gain:.115,cooldown:95,notes:[],sweep:0,tick:true};
   // A stable timbre per event, never a random pitch. Progress rises in steps.
   const degrees = id === 'progress_25' ? [3] : id === 'progress_75' ? [7] : studioMotifs[source];
   const notes = degrees.map(studioHz);
@@ -120,10 +122,26 @@ export function synthWav(v) {
   const u16=(p,x)=>view.setUint16(p,x,true), u32=(p,x)=>view.setUint32(p,x,true);
   tag(0,'RIFF');u32(4,bytes.length-8);tag(8,'WAVEfmt ');u32(16,16);u16(20,1);u16(22,1);
   u32(24,rate);u32(28,rate*2);u16(32,2);u16(34,16);tag(36,'data');u32(40,n*2);
-  const [attack,decay,h2,h3,h4] = studioTimbres[v.family];
+  const [attack,decay,h2,h3,h4] = studioTimbres[v.family]??[];
   const brightness = .8 + (v.hash >>> 16)/163840;
   const mallet = v.family === 'felt' || v.family === 'wood';
   const mix = new Float32Array(n);
+  if(v.family==='mahjong') {
+    // Damped case, keycap and stem resonances: bottom-out, then a lighter return.
+    let seed=v.hash;
+    for(const [start,force,pitch] of [[0,1,1],[.0022,.27,.93],[.043,.46,1.23]]) {
+      const offset=Math.round(start*rate), tune=pitch*(1+(v.hash%37)/1000);
+      let noise=0;
+      for(let i=offset;i<n;i++) {
+        const t=(i-offset)/rate, p=2*Math.PI*t*tune;
+        seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+        noise+=.61*(seed/2147483648-1-noise);
+        const thock=.43*Math.sin(294*p)*Math.exp(-129*t)+.65*Math.sin(684*p)*Math.exp(-194*t);
+        const clack=.48*Math.sin(1172*p)*Math.exp(-245*t)+.32*Math.sin(2065*p)*Math.exp(-370*t);
+        mix[i]+=force*Math.min(1,t*5200,(n-1-i)/90)*(thock+clack+noise*.86*Math.exp(-495*t));
+      }
+    }
+  }
   let peak = 0;
   for (const [index,hz] of v.notes.entries()) {
     const start = Math.round(index*v.step*rate);

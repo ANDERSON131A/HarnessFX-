@@ -30,12 +30,22 @@ test('shared pentatonic palette, gentle ticks, and distinct alert contours',()=>
   }
   const progress=['progress_25','progress_50','progress_75','progress_100'].map(id=>synthVoice(id).notes.at(-1));
   assert(progress.every((note,i)=>!i||progress[i-1]<note));
-  for(const id of ['typing','ui_typing','thinking_tick','tool_stream']) {
+  for(const id of ['thinking_tick','tool_stream']) {
     const v=synthVoice(id);
     assert(v.seconds<.1 && v.gain<=.04 && v.cooldown>=250 && v.notes.length===1);
   }
   const fail=synthVoice('test_fail'), ask=synthVoice('question');
   assert(fail.notes[0]>fail.notes[1]); assert(ask.notes[0]<ask.notes[1]);
+});
+test('typing has a damped key strike and lighter return, without melodic notes',()=>{
+  const bank=createSynthBank(ids);
+  for(const id of ['typing','ui_typing']){
+    const v=bank(id),pcm=Buffer.from(v.bytes);
+    assert.equal(v.family,'mahjong');assert.equal(v.notes.length,0);
+    assert(v.cooldown>=v.seconds*1000&&v.gain<=.12);
+    const peak=(a,b)=>{let p=0;for(let i=a*16;i<b*16;i++)p=Math.max(p,Math.abs(pcm.readInt16LE(44+2*i)));return p;};
+    assert(peak(0,10)>peak(43,54)&&peak(43,54)>peak(30,40)*5);
+  }
 });
 test('381 distinct deterministic PCM previews with clean endpoints',async()=>{
   const bank=createSynthBank(ids),waves=new Set();

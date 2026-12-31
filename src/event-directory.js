@@ -60,7 +60,7 @@ function EventDirectory({lang,routing,saveNotice}) {
     const active = routing?.supported.has(r.id);
     const editing = selected===r.id;
     const update = patch => routing.change(r.id,{...rule,...patch});
-    const cue = rule.cue==='default' ? (r.defined ? r.id : routing?.classic ? classicCue(r.id) : 'synth') : rule.cue;
+    const cue = rule.cue==='default' ? (r.defined ? r.id : routing?.classic && !isKeyStroke(r.id) ? classicCue(r.id) : 'synth') : rule.cue;
     const playable = !!routing?.canPreview && rule.gain>0 && (cue==='synth' || CUES.includes(cue));
     const muted = rule.cue==='mute';
     const label = lang==='en' ? r.id.replace(/[_.]/g,' ') : r.label;

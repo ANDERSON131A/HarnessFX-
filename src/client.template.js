@@ -198,9 +198,9 @@ window.__ModuleLoader__.load({
           const savedRule=sound.id && eventRules.snapshot()[sound.id];
           const automatic=sound.id && (!savedRule||savedRule.cue==='default');
           if(automatic&&!savedRule&&['session_saved','tool_check','tool_execute','tool_post','session_status'].includes(sound.id))return;
-          const classic=automatic && options.classic && classicCue(sound.id);
+          const classic=automatic && options.classic && !isKeyStroke(sound.id) && classicCue(sound.id);
           const synth = !classic && sound.id && synthetic(sound.id);
-          if (automatic && options.expandedSounds && (synth?.cue==='read'||classic&&!important.has(classic))) {
+          if (automatic && !isKeyStroke(sound.id) && options.expandedSounds && (synth?.cue==='read'||classic&&!important.has(classic))) {
             const time=Date.now();
             if (time-lastAuto<180) return;
             lastAuto=time;
