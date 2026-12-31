@@ -11,11 +11,11 @@ window.__ModuleLoader__.load({
         volume: 'Sound volume', noFile: 'Choose a local soundpack or starter archive first.',
         busMaster: 'Master', busBgm: 'BGM', busAmbience: 'Ambience', busSfx: 'SFX', busAlert: 'Alert',
         profile: 'Profile', profileWorkshop: 'Workshop', profileDigital: 'Digital', profileMinimal: 'Minimal',
-        waiting: 'Monitoring recent sessions; disconnects may lose events.', connecting: 'Connecting to live events…', disabled: 'Sound monitoring is disabled.',
+        waiting: 'Monitoring', connecting: 'Connecting to live events…', disabled: 'Sound monitoring is disabled.',
         loading: 'Loading soundpack…', loaded: 'Soundpack loaded. Enable to listen.', invalid: 'Invalid soundpack; previous pack retained.',
         unsupported: 'This cue needs an unavailable starter sound, or has no sound.',
         reconnect: 'Sound disabled after disconnect or stream failure. Enable again to listen.',
-        partial: 'Some sessions are not fully monitored (fixed limit or stream fault).',
+        partial: 'Some event streams are unavailable.', emptyRoster: 'Waiting for a session.', noFocus: 'Open a conversation to start monitoring.',
         unavailable: 'Live event streams unavailable. Automatic sound is disabled.',
         blocked: 'Playback failed or was blocked by the browser.',
         starterLoaded: 'Starter loaded locally. Enable to listen.', starterInvalid: 'Starter archive not recognized; previous soundpack retained.', starterPresent: 'Starter: loaded', starterAbsent: 'Starter: not loaded',
@@ -26,11 +26,11 @@ window.__ModuleLoader__.load({
         volume: '音效音量', noFile: '请先选择本地 HFX 音效包或原始压缩档。',
         busMaster: '主音量', busBgm: '背景音乐', busAmbience: '环境音', busSfx: '操作音效', busAlert: '通知音效',
         profile: '风格', profileWorkshop: '工坊', profileDigital: '电子', profileMinimal: '精简',
-        waiting: '正在监听最近的会话；断线期间可能遗漏事件。', connecting: '正在连接实时事件…', disabled: '音效监听已停用。',
+        waiting: '正在监听', connecting: '正在连接实时事件…', disabled: '音效监听已停用。',
         loading: '正在加载音效包…', loaded: '音效包已加载，请启用。', invalid: '音效包无效；保留之前的音效包。',
         unsupported: '该事件需要不可用的内置音效，或没有音效。',
         reconnect: '连接重置或事件流失败后音效已停用，请重新启用。',
-        partial: '部分会话未完整监听（数量上限或事件流故障）。',
+        partial: '部分会话事件流异常。', emptyRoster: '暂无可监听的会话。', noFocus: '请切换至一个对话以开始监听。',
         unavailable: '实时事件流不可用，自动音效已停用。',
         blocked: '播放失败或被浏览器阻止。',
         starterLoaded: '已从本地载入原始音效，请启用。', starterInvalid: '无法识别原始压缩档；保留之前的音效包。', starterPresent: '原始音效：已载入', starterAbsent: '原始音效：未载入',
@@ -41,11 +41,11 @@ window.__ModuleLoader__.load({
         volume: '音效音量', noFile: '要啟用自動音效，請先選擇原始壓縮檔或自訂音效包。',
         busMaster: '主音量', busBgm: '背景音樂', busAmbience: '環境音', busSfx: '操作音效', busAlert: '通知音效',
         profile: '風格', profileWorkshop: '工坊', profileDigital: '電子', profileMinimal: '精簡',
-        waiting: '正在監聽最近的會話；斷線期間可能遺漏事件。', connecting: '正在連接即時事件…', disabled: '音效監聽已停用。',
+        waiting: '正在監聽', connecting: '正在連接即時事件…', disabled: '音效監聽已停用。',
         loading: '正在載入音效包…', loaded: '音效包已載入，請啟用。', invalid: '音效包無效；保留之前的音效包。',
         unsupported: '此事件需要不可用的內建音效，或沒有音效。',
         reconnect: '連線重置或事件流失敗後音效已停用，請重新啟用。',
-        partial: '部分會話未完整監聽（數量上限或事件流故障）。',
+        partial: '部分會話事件流異常。', emptyRoster: '目前沒有可監聽的會話，等待會話開始。', noFocus: '請切換到一個對話以開始監聽。',
         unavailable: '即時事件流不可用，自動音效已停用。',
         blocked: '播放失敗或被瀏覽器阻止。',
         starterLoaded: '已從本機載入原始音效，請啟用。', starterInvalid: '無法識別原始壓縮檔；保留之前的音效包。', starterPresent: '原始音效：已載入', starterAbsent: '原始音效：未載入',
@@ -75,7 +75,14 @@ window.__ModuleLoader__.load({
         let pendingPrefs = {}, savedPrefs = {}, restoreEnabled = false;
         let loadEpoch = 0;
         let status = 'noFile';
-        let partial = false;
+        let partial = false, personal = false, customPack = false;
+        const options = { mode: 'active', limit: MAX_SESSIONS, otherCues: false, monitor: false };
+        const validOption = (key, value) => key === 'mode' ? ['active','focused','all'].includes(value)
+          : key === 'limit' ? [1,4,8].includes(value) : typeof value === 'boolean';
+        let focused = null, phase = null, overflow = 0, chosen = new Map();
+        const retries = new Map(), views = new Map(), viewListeners = new Set();
+        let lastBackground = null, monitorAvailable = false;
+        const important = new Set(['complete','cancel','error','approval','grant']);
         let refreshBackground = () => {};
         const sessions = new Map(); // sessionId -> { state, controller, running }
         const faulted = new Set(); // sessions dropped for runaway pending events
@@ -84,6 +91,12 @@ window.__ModuleLoader__.load({
         let refreshQueued = false;
         const listeners = new Set();
         const notify = () => listeners.forEach((fn) => fn());
+        let uiTimer = null;
+        function notifyActivity() {
+          if (listeners.size && uiTimer === null) uiTimer = setTimeout(() => {
+            uiTimer = null; notify();
+          }, 125);
+        }
 
         // DSH desktop may change its HTTP port at restart. Keep only small
         // preferences in the profile via the official revisioned settings API.
@@ -95,9 +108,13 @@ window.__ModuleLoader__.load({
           return result.value;
         }
         let received = 0, played = 0;
-        function diagnostics() {
+        function diagnostics(lang) {
           const ready = [...sessions.values()].filter(entry => entry.ready).length;
-          return `已連線 ${ready}/${sessions.size} 個會話 · 收到事件 ${received} · 已播放提示音 ${played}` + (enabled && rosterInfo ? ` · ${rosterInfo}` : '');
+          const ratio = `${ready}/${chosen.size}`;
+          const text = lang === 'en' ? `Connected ${ratio} · Events ${received} · Cues ${played}`
+            : lang === 'zh-CN' ? `已连接 ${ratio} 个会话 · 收到事件 ${received} · 已播放提示音 ${played}`
+            : `已連線 ${ratio} 個會話 · 收到事件 ${received} · 已播放提示音 ${played}`;
+          return text + (enabled && rosterInfo ? ` · ${rosterInfo}` : '');
         }
         async function preferencesView() {
           const result = unwrap(await ctx.remote.settings.describe());
@@ -106,6 +123,31 @@ window.__ModuleLoader__.load({
           return view;
         }
         const version = key => localDefaults.keys[key] ?? '';
+        const eventRules = createEventRules(eventIds, CUES);
+        const wired = new Set([...supportedEvents,...liveIds,'approval_reminder','theme_change','locale_change','session_status','session_add','session_remove']);
+        let liveStatus = 'idle';
+        const live = createLiveClient({keys:liveIds,status(value){liveStatus=value; if(!disposed) notify();},
+          receive(id,ids){
+            const entry = sessions.get(id);
+            if (!entry || !chosen.has(id)) return;
+            if (focused && focused !== id && options.mode !== 'all' && (options.mode === 'focused' || (!options.otherCues && !ids.includes('question')))) return;
+            notifyEvent(ids,null,entry.controller.signal);
+          }});
+        function syncLive(){
+          const rules = eventRules.snapshot();
+          const wanted = enabled && !muted && !disposed && liveIds.some(id=>rules[id]?.gain > 0 && CUES.includes(rules[id].cue));
+          live.follow(wanted ? [...sessions.keys()].filter(id=>chosen.has(id)) : []);
+        }
+        function notifyEvent(ids, base, signal) {
+          if (muted || !enabled || disposed || signal?.aborted) return;
+          const sound = eventRules.resolve(ids, base);
+          if (!sound) return;
+          player.play(sound.cue,sound.gain).then(result => {
+            if (disposed || signal?.aborted || !enabled) return;
+            if (result.status === 'played') { played++; notifyActivity(); }
+            if (result.status === 'playback-error') fail('blocked');
+          });
+        }
         async function flushPrefs() {
           if (saving || !settingsView || !Object.keys(pendingPrefs).length) return;
           saving = true;
@@ -146,12 +188,16 @@ window.__ModuleLoader__.load({
             const view = config?.playback ? { original: config.playback.get() || '' } : await preferencesView();
             if (disposed) return;
             const saved = JSON.parse((view.original ?? view.value.playback) || '{}');
-            for (const key of [...BUS_NAMES, 'enabled', 'muted', 'profile', 'systemLanguage']) {
+            if (saved?.eventRules?.version === version('eventRules')) {
+              eventRules.restore(saved.eventRules.value);
+              savedPrefs.eventRules = {value:eventRules.snapshot(),version:version('eventRules')};
+            }
+            for (const key of [...BUS_NAMES, 'enabled', 'muted', 'profile', 'systemLanguage', ...Object.keys(options)]) {
               const item = saved?.[key];
               if (item?.version !== version(key)) continue;
               const value = item.value;
               if (BUS_NAMES.includes(key) ? Number.isFinite(value) && value >= 0 && value <= 1
-                : key === 'profile' ? isProfile(value) : typeof value === 'boolean') {
+                : key === 'profile' ? isProfile(value) : validOption(key,value)) {
                 prefs[key] = value;
                 savedPrefs[key] = item;
               }
@@ -162,12 +208,14 @@ window.__ModuleLoader__.load({
           for (const key of BUS_NAMES) if (key in prefs) player.setBus(key, prefs[key]);
           player.setProfile(prefs.profile);
           muted = prefs.muted === true;
+          for (const key of Object.keys(options)) if (key in prefs) options[key] = prefs[key];
+          viewListeners.forEach(update => update());
           useSystemLanguage = prefs.systemLanguage === true;
           restoreEnabled = prefs.enabled === true;
           restoring = false;
           if (localDefaults.assets) {
             try {
-              const personal = localDefaults.thinking && ctx.remote?.$host?.isLoopback === true;
+              personal = !!localDefaults.thinking && ctx.remote?.$host?.isLoopback === true;
               const assets = personal ? { ...localDefaults.assets, thinking: localDefaults.thinking } : localDefaults.assets;
               loaded(player.loadVerifiedStarter(assets), true);
               if (restoreEnabled) enable(true);
@@ -227,19 +275,28 @@ window.__ModuleLoader__.load({
           reminder?.clearScope(id);
         }
         function stopAllSessions() {
+          live.stop();
+          if (!enabled && !disposed) viewListeners.forEach(update => update());
           for (const id of [...sessions.keys()]) stopSession(id);
+          for (const row of retries.values()) clearTimeout(row.timer);
+          retries.clear(); chosen.clear(); overflow = 0; phase = null; lastBackground = null;
+          clearTimeout(uiTimer); uiTimer = null;
         }
         function aggregateBackground() {
-          if (muted) return background.setPhase(null);
+          if (muted || !enabled) { phase = null; return background.setPhase(null); }
           const rank = { waiting: 3, executing: 2, thinking: 1 };
-          let phase = null;
-          for (const entry of sessions.values()) {
+          let next = null, owner = null;
+          for (const [id,entry] of sessions) {
+            if (options.mode !== 'all' && focused && id !== focused) continue;
             const snap = entry.state.snapshot();
-            // Degraded sessions joined mid-turn: fall back to the coarse
-            // running flag instead of an unproven projection phase.
-            const p = snap.degraded ? (entry.running ? 'executing' : null) : snap.phase;
-            if (p && (rank[phase] ?? 0) < rank[p]) phase = p;
+            const p = snap.phase === 'waiting' ? 'waiting' :
+              options.monitor && id === focused && entry.running && [...views.values()].some(v => v.id === id && v.busy) ? 'executing' :
+              snap.phase || (entry.running && entry.ready ? 'thinking' : null);
+            if (!p) continue;
+            if (options.mode === 'active' && !focused && id === lastBackground) { next = p; owner = id; break; }
+            if ((rank[next] ?? 0) < rank[p]) { next = p; owner = id; }
           }
+          lastBackground = owner; phase = next;
           background.setPhase(phase);
         }
         refreshBackground = aggregateBackground;
@@ -255,23 +312,54 @@ window.__ModuleLoader__.load({
           status = kind; notify();
         }
 
-        function startStream(id) {
+        function updateHealth() {
+          if (!enabled || loading || disposed) return;
+          syncLive();
+          partial = [...chosen.keys()].some(id => faulted.has(id) || retries.has(id));
+          status = partial ? 'partial' : !chosen.size ? (options.mode === 'focused' && !focused ? 'noFocus' : 'emptyRoster')
+            : [...sessions.values()].filter(s => s.ready).length === chosen.size ? 'waiting' : 'connecting';
+          aggregateBackground(); notify();
+        }
+        function streamLost(id, controller, attempt) {
+          if (controller.signal.aborted || disposed || !enabled || sessions.get(id)?.controller !== controller) return;
+          stopSession(id);
+          if (attempt >= 3) faulted.add(id);
+          else {
+            const timer = setTimeout(() => {
+              retries.delete(id);
+              if (!disposed && enabled && chosen.has(id) && !sessions.has(id)) startStream(id, attempt + 1);
+            }, 1000 * (2 ** attempt));
+            retries.set(id, {timer, attempt});
+          }
+          updateHealth();
+        }
+        function startStream(id, attempt = 0) {
           const controller = new AbortController();
+          let lastSequence = -1;
           const state = createSessionState();
-          sessions.set(id, { state, controller, running: false });
+          const entry = { state, controller, running: chosen.get(id) === true, ready: false };
+          sessions.set(id, entry);
+          const watchdog = setTimeout(() => streamLost(id, controller, attempt), 10000);
+          controller.signal.addEventListener('abort', () => clearTimeout(watchdog), {once:true});
           (async () => {
             try {
               const stream = ctx.remote.session.observeEvent({ address: { kind: 'session', sessionId: id } }, controller.signal);
               for await (const frame of stream) {
                 if (controller.signal.aborted || !enabled || disposed) break;
                 if (frame.type === 'ready') {
-                  sessions.get(id).ready = true;
-                  if (!partial) status = 'waiting';
-                  notify(); continue;
+                  clearTimeout(watchdog); entry.ready = true;
+                  updateHealth(); continue;
                 }
                 if (frame.type !== 'event' || !frame.event) continue;
+                if (!Number.isSafeInteger(frame.event.seq) || frame.event.seq <= lastSequence) continue;
+                lastSequence = frame.event.seq;
                 received++;
-                if (listeners.size) notify();
+                attempt = 0;
+                notifyActivity();
+                if (frame.event.type === 'turn/end' || frame.event.type === 'turn/start') {
+                  entry.running = frame.event.type === 'turn/start';
+                  chosen.set(id, entry.running);
+                }
                 const outcome = state.accept(frame.event);
                 if (outcome.fault) {
                   // Runaway pending events in one session must not silence
@@ -281,33 +369,23 @@ window.__ModuleLoader__.load({
                   aggregateBackground(); notify();
                   break;
                 }
-                if (!outcome.accepted) continue;
+                if (!outcome.accepted && frame.event.type === 'turn/end') aggregateBackground();
                 const action = outcome.approval;
                 if (action?.action === 'asked') reminder?.asked(action.id, id);
                 if (action?.action === 'decided') reminder?.decided(action.id, id);
                 if (action?.action === 'clear') reminder?.clearScope(id);
-                aggregateBackground();
-                if (outcome.cue && !muted) {
-                  player.play(outcome.cue).then((result) => {
-                    if (result.status === 'played' && !controller.signal.aborted) { played++; notify(); }
-                    if (result.status === 'playback-error' && !controller.signal.aborted && !disposed && enabled) fail('blocked');
-                  });
+                if (outcome.accepted) aggregateBackground();
+                const audible = !focused || focused === id || options.mode === 'all' ||
+                  (options.mode !== 'focused' && (options.otherCues || important.has(outcome.cue)));
+                if (audible && !muted && (outcome.accepted || !['turn/start','turn/end','tool/call','tool/result','approval/decided','compaction/start','compaction/end'].includes(frame.event.type))) {
+                  const ids = eventCandidates(frame.event,outcome.cue);
+                  // The real request supersedes the legacy tool-name approximation.
+                  if (liveStatus === 'ready' && ids.includes('question') && CUES.includes(eventRules.snapshot().question?.cue)) continue;
+                  notifyEvent(ids,outcome.cue,controller.signal);
                 }
               }
-              if (!controller.signal.aborted && sessions.has(id) && enabled && !disposed) {
-                sessions.delete(id);
-                reminder?.clearScope(id);
-                partial = true; status = 'partial';
-                aggregateBackground(); notify();
-              }
-            } catch (_) {
-              if (!controller.signal.aborted && sessions.has(id) && enabled && !disposed) {
-                sessions.delete(id);
-                reminder?.clearScope(id);
-                partial = true; status = 'partial';
-                aggregateBackground(); notify();
-              }
-            }
+            } catch { /* A terminal stream error follows the same bounded retry path as EOF. */ }
+            finally { streamLost(id, controller, attempt); }
           })();
         }
 
@@ -352,18 +430,20 @@ window.__ModuleLoader__.load({
             return;
           } finally { clearTimeout(timeout); }
           if (controller.signal.aborted || !enabled || disposed) return;
-          const eligible = items.filter((s) => s && typeof s.sessionId === 'string' && s.origin !== 'subagent' && (!s.blank || s.running))
-            .sort((a,b) => Number(!!b.running) - Number(!!a.running) || (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+          const eligible = items.filter((s) => s && typeof s.sessionId === 'string' && s.origin !== 'subagent' &&
+            (!s.blank || s.running || s.sessionId === focused) && (options.mode !== 'focused' || s.sessionId === focused))
+            .sort((a,b) => Number(b.sessionId === focused) - Number(a.sessionId === focused) || Number(!!b.running) - Number(!!a.running) || (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
           rosterInfo = `清單 ${items.length} · 符合 ${eligible.length}`;
-          const truncated = eligible.length > MAX_SESSIONS;
-          const chosen = new Set(eligible.slice(0, MAX_SESSIONS).map((s) => s.sessionId));
+          chosen = new Map(eligible.slice(0,options.limit).map(s => [s.sessionId,!!s.running]));
+          overflow = Math.max(0, eligible.length - chosen.size);
+          for (const [id,row] of retries) if (!chosen.has(id)) { clearTimeout(row.timer); retries.delete(id); }
+          for (const id of faulted) if (!chosen.has(id)) faulted.delete(id);
           for (const id of [...sessions.keys()]) if (!chosen.has(id)) stopSession(id);
-          for (const id of chosen) if (!sessions.has(id) && !faulted.has(id)) startStream(id);
-          partial = truncated || faulted.size > 0;
-          if (!eligible.length) status = 'emptyRoster';
-          else if (partial || !sessions.size) status = 'partial';
-          else status = [...sessions.values()].some(s => s.ready) ? 'waiting' : 'connecting';
-          aggregateBackground(); notify();
+          for (const [id,running] of chosen) {
+            if (sessions.has(id)) sessions.get(id).running = running;
+            else if (!faulted.has(id) && !retries.has(id)) startStream(id);
+          }
+          updateHealth();
         }
         function queueRefresh() {
           if (refreshQueued || disposed) return;
@@ -371,8 +451,10 @@ window.__ModuleLoader__.load({
           queueMicrotask(() => { refreshQueued = false; refreshRoster(); });
         }
 
+        let resumeAfterLoad = false;
         async function choose(file, starterArchive = false) {
           if (!file || disposed) return;
+          if (!loading) resumeAfterLoad = enabled;
           enabled = false;
           stopAllSessions();
           rosterTicket?.abort();
@@ -386,13 +468,17 @@ window.__ModuleLoader__.load({
           try {
             const result = await (starterArchive ? player.loadStarter(file) : player.load(file));
             if (disposed || request !== loadEpoch || result.status === 'superseded') return;
-            if (starterArchive) builtIn = false;
+            if (starterArchive) { builtIn = false; personal = false; }
+            else customPack = true;
             loaded(result, starterArchive);
+            feedback = '';
           } catch (_) {
             if (disposed || request !== loadEpoch) return;
             loading = false;
             status = starterArchive ? 'starterInvalid' : 'invalid';
+            if (resumeAfterLoad) feedback = dictionaries['zh-TW'][status];
           }
+          if (resumeAfterLoad) enable(true);
           notify();
         }
         function loaded(result, starterArchive) {
@@ -403,17 +489,14 @@ window.__ModuleLoader__.load({
             reminder = createReminder({
               interval: result.settings.approvalReminder.intervalMs,
               repeat: result.settings.approvalReminder.enabled,
-              onReminder: () => {
-                if (enabled && !muted) player.play('approval').then((result) => {
-                  if (result.status === 'playback-error' && !disposed && enabled) fail('blocked');
-                });
-              },
+              onReminder: kind => notifyEvent(kind === 'asked' ? ['approval'] : ['approval_reminder','approval'],'approval'),
             });
             status = starterArchive ? 'starterLoaded' : 'loaded';
         }
         function enable(automatic = false) {
           if (!selected || disposed || loading || enabled) return;
           enabled = true;
+          viewListeners.forEach(update => update());
           received = played = 0;
           status = 'connecting'; notify();
           if (!automatic) { restoreEnabled = true; remember('enabled', true); notify(); }
@@ -436,57 +519,93 @@ window.__ModuleLoader__.load({
           status = 'disabled'; notify();
         }
 
+        function syncViews() {
+          if (disposed) return;
+          const ids = new Set([...views.values()].map(v => v.id));
+          const next = ids.size === 1 ? ids.values().next().value : null;
+          const changed = next !== focused;
+          focused = next;
+          monitorAvailable = !!focused && [...views.values()].some(v => v.id === focused && v.available);
+          if (changed && enabled) {
+            if (options.mode === 'focused') stopAllSessions();
+            queueRefresh();
+          }
+          aggregateBackground(); notifyActivity();
+        }
+        function MonitorHint({useProjection, token}) {
+          const data = useProjection('localAgentMonitor');
+          const available = Array.isArray(data?.calls), busy = available && data.calls.length > 0;
+          React.useEffect(() => {
+            Object.assign(token, {available, busy}); syncViews();
+            return () => { Object.assign(token,{available:false,busy:false}); syncViews(); };
+          }, [available,busy,token]);
+          return null;
+        }
+        const Guard = React.Component && class extends React.Component {
+          state = {failed:false};
+          static getDerivedStateFromError() { return {failed:true}; }
+          render() { return this.state.failed ? null : this.props.children; }
+        };
+        function Conversation({sessionId,useProjection}) {
+          const [token] = React.useState({});
+          const [,rerender] = React.useState(0);
+          React.useEffect(() => {
+            if (!sessionId) return;
+            const update = () => rerender(n => n+1);
+            token.id = sessionId; views.set(token,token); viewListeners.add(update); syncViews();
+            return () => { views.delete(token); viewListeners.delete(update); syncViews(); };
+          }, [sessionId,token]);
+          return enabled && options.monitor && Guard && typeof useProjection === 'function'
+            ? h(Guard,{key:sessionId},h(MonitorHint,{token,useProjection})) : null;
+        }
+        function setOption(key,value) {
+          if (!Object.hasOwn(options,key) || !validOption(key,value)) return;
+          options[key] = value; remember(key,value);
+          if (key === 'monitor') viewListeners.forEach(update => update());
+          if (enabled && ['mode','limit'].includes(key)) {
+            if (options.mode === 'focused') stopAllSessions();
+            queueRefresh();
+          }
+          aggregateBackground(); notify();
+        }
         function Config(props) {
           const [, refresh] = React.useState(0);
           React.useEffect(() => {
             const update = () => refresh((n) => n + 1);
             listeners.add(update);
             const stopLocale = ctx.locale.subscribe(update);
-            return () => { listeners.delete(update); stopLocale(); };
+            return () => { listeners.delete(update); stopLocale(); if (!listeners.size) { clearTimeout(uiTimer); uiTimer = null; } };
           }, []);
-          const translate = useSystemLanguage ? ctx.locale.bind(namespace) : key => dictionaries['zh-TW'][key];
-          const t = key => key === 'emptyRoster' ? '目前沒有可監聽的會話，等待會話開始。' : translate(key);
+          const locale = useSystemLanguage ? ctx.locale.getLocale?.().active || 'en' : 'zh-TW';
+          const lang = /^zh-(tw|hk|hant)/i.test(locale) ? 'zh-TW' : /^zh/i.test(locale) ? 'zh-CN' : 'en';
+          const t = key => dictionaries[lang][key];
           if (restoring) return h('span', { role: 'status' }, '正在還原音效設定…');
-          const controlStyle = { font: 'inherit', color: 'inherit', background: 'transparent', border: '1px solid currentColor', borderRadius: 6, padding: '5px 10px', cursor: 'pointer' };
-          const row = { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 };
-          function picker(accept, starterArchive, label) {
-            let input;
-            return h('span', null,
-              h('button', { type: 'button', style: controlStyle, onClick: () => input?.click() }, label),
-              h('input', { ref: node => { input = node; }, hidden: true, type: 'file', accept, 'aria-label': label,
-                onChange: (event) => { choose(event.target.files?.[0], starterArchive); event.target.value = ''; } }));
-          }
           if (props.view === 'summary') {
             return h('span', { style: { fontSize: '0.9em' } }, selected ? t(enabled ? status : status === 'disabled' ? 'disabled' : status) : t('noFile'));
           }
-          return h('div', { style: { display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 6 }, title: t('scope') },
-            h('div', { style: row },
-              h('button', { type: 'button', style: { ...controlStyle, fontWeight: 600 }, onClick: testOutput }, '測試聲音'),
-              h('span', null, '免載入音效包'),
-              h('button', { type: 'button', style: controlStyle, onClick: () => { useSystemLanguage = !useSystemLanguage; remember('systemLanguage', useSystemLanguage); notify(); } }, useSystemLanguage ? '繁體中文' : '跟隨系統語言')),
-            h('span', { 'aria-live': 'polite' }, feedback),
-            h('div', { style: row }, picker('.tgz,.tar.gz,application/gzip', true, t('chooseStarter')), picker('.json,application/json', false, t('choose'))),
-            h('div', { style: row },
-              h('button', { type: 'button', style: !selected || loading ? { ...controlStyle, opacity: .55, cursor: 'not-allowed' } : controlStyle, disabled: !selected || loading, onClick: enabled ? disable : () => enable(), title: t(status) }, status === 'blocked' ? '重新啟用音效' : t(enabled ? 'disable' : 'enable')),
-              h('button', { type: 'button', style: controlStyle, 'aria-pressed': muted,
-                onClick: () => { muted = !muted; remember('muted', muted); stopPreview(); feedback = ''; if (muted) { background.stop(); player.stop(); } else refreshBackground(); notify(); } }, t(muted ? 'unmute' : 'mute')),
-              h('span', { style: { fontSize: '0.75em' } }, builtIn && starterLoaded ? '內建音效：已載入' : t(starterLoaded ? 'starterPresent' : 'starterAbsent'))),
-            h('div', { role: 'status', style: { maxWidth: 480 } }, t(status), partial && enabled && status !== 'partial' ? ` ${t('partial')}` : ''),
-            h('small', null, diagnostics()),
-            h('small', null, localDefaults.builtIn ? '下次啟動：內建音效包' : '下次啟動：原始音效包', ' · ', restoreEnabled ? '自動啟用' : '手動啟用', saveNotice ? ` · ${saveNotice}` : ''),
-            !enabled && restoreEnabled && localDefaults.assets ? h('button', { type: 'button', style: controlStyle, onClick: () => { restoreEnabled = false; remember('enabled', false); notify(); } }, '取消下次自動啟用') : null,
-            h('div', { style: { display: 'flex', alignItems: 'center', gap: 6 } },
-              h('span', { style: { fontSize: '0.8em' } }, t('profile')),
-              ...profileNames().map((name) =>
-                h('button', { key: name, type: 'button', style: controlStyle, 'aria-pressed': player.getProfile() === name,
-                  onClick: () => { player.setProfile(name); remember('profile', name); notify(); } }, t(`profile${name[0].toUpperCase()}${name.slice(1)}`)))),
-            h('div', { style: { display: 'grid', gridTemplateColumns: 'auto 1fr auto', columnGap: 8, rowGap: 2, alignItems: 'center' } },
-              buses.flatMap(([bus, label]) => [
-                h('span', { style: { fontSize: '0.8em' } }, t(label)),
-                h('input', { type: 'range', min: 0, max: 1, step: 0.05, value: player.getBus(bus), 'aria-label': t(label),
-                  style: { width: 160 }, onChange: (event) => { player.setBus(bus, Number(event.target.value)); remember(bus, player.getBus(bus), true); notify(); } }),
-                h('span', { style: { fontSize: '0.75em', minWidth: 32, textAlign: 'right' } }, `${Math.round(player.getBus(bus) * 100)}%`),
-              ])));
+          async function previewCue(cue,gain=1) {
+            if (muted || disposed || loading || !CUES.includes(cue)) return;
+            stopPreview(); const result = await player.playPreview(cue,gain);
+            if (!disposed) { feedback = result.status === 'played' ? '' : t(result.status === 'playback-error' ? 'blocked' : 'unsupported'); notify(); }
+          }
+          const routing = {rules:eventRules.snapshot(),supported:wired,preview:previewCue,
+            change(id,rule) {
+              if (!eventRules.set(id,rule)) return;
+              remember('eventRules',eventRules.snapshot(),true); syncLive(); notify();
+            }};
+          return renderSettings({h,t,lang,routing,liveStatus,status,diagnostics:diagnostics(lang),enabled,loading,selected,muted,feedback,saveNotice,
+            builtIn,starterLoaded,customPack,restoreEnabled,nextBuiltIn:!!localDefaults.builtIn,useSystemLanguage,buses,player,
+            profileNames,phase,personal,...options,monitorAvailable,scopeReady:!!focused,overflow,retryCount:retries.size,
+            connected:[...sessions.values()].filter(s=>s.ready).length, targetCount:chosen.size,
+            enable:()=>enable(),disable,choose,testOutput,setOption,
+            toggleLanguage(){ useSystemLanguage = !useSystemLanguage; remember('systemLanguage',useSystemLanguage); notify(); },
+            toggleMute(){ muted = !muted; remember('muted', muted); syncLive(); stopPreview(); feedback = ''; if (muted) { background.stop(); player.stop(); phase = null; } else refreshBackground(); notify(); },
+            cancelRestore(){ restoreEnabled = false; remember('enabled',false); notify(); },
+            setVolume(bus,value){ player.setBus(bus,value); remember(bus,player.getBus(bus),true); notify(); },
+            setProfile(name){ player.setProfile(name); remember('profile',name); notify(); },
+            preview:previewCue,
+            retry(){ for (const row of retries.values()) clearTimeout(row.timer); retries.clear(); faulted.clear(); queueRefresh(); }
+          });
         }
 
         ctx.effect(() => {
@@ -500,18 +619,24 @@ window.__ModuleLoader__.load({
           // Forwarded Host events reach the Client only through $on; ctx.on
           // validates against the Client catalog and rejects these names.
           const offRoster = [];
+          offRoster.push(ctx.on('theme/change',()=>notifyEvent(['theme_change'])));
+          offRoster.push(ctx.on('locale/change',()=>notifyEvent(['locale_change'])));
           if (typeof ctx.remote?.$on === 'function') {
-            offRoster.push(ctx.remote.$on('api-session/added', () => queueRefresh()));
+            offRoster.push(ctx.remote.$on('api-session/added', () => { notifyEvent(['session_add']); queueRefresh(); }));
             offRoster.push(ctx.remote.$on('api-session/removed', (sessionId) => {
+              if (sessions.has(sessionId)) notifyEvent(['session_remove']);
               if (sessions.has(sessionId)) { stopSession(sessionId); aggregateBackground(); notify(); }
               queueRefresh();
             }));
             offRoster.push(ctx.remote.$on('api-session/status', (sessionId, running) => {
               const entry = sessions.get(sessionId);
-              if (entry) { entry.running = !!running; aggregateBackground(); }
+              if (entry) notifyEvent(['session_status']);
+              if (entry) { entry.running = !!running; chosen.set(sessionId,entry.running); aggregateBackground(); notifyActivity(); }
               else if (enabled && running && !faulted.has(sessionId)) queueRefresh();
             }));
           }
+          const header = 'conversation.session.header.actions';
+          const disposeHeader = ctx.slots.inject(header, () => ctx.slots.register({name:header,id:'harnessfx-session-scope'},Conversation));
           const disposeSlot = ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
             name: 'plugins.bundle.config', key: 'dsh-harnessfx-player',
           }, Config));
@@ -524,6 +649,7 @@ window.__ModuleLoader__.load({
             stopReset();
             offRoster.forEach((off) => off());
             disposeSlot();
+            disposeHeader(); views.clear(); viewListeners.clear();
             disposeLocales.forEach((dispose) => dispose());
             stopAllSessions();
             rosterTicket?.abort();

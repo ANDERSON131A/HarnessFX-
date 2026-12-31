@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import {createEventRules} from '../src/rules.js';
+let time = 0;
+const rules = createEventRules(['question','shell'],['shell','approval'],()=>time);
+const run = () => rules.resolve(['question','shell'],'shell');
+assert.equal(rules.resolve(['question'],null),null);
+assert.deepEqual(run(),{cue:'shell',gain:1});
+const sample = {cue:'approval',gain:0.25,cooldown:400};
+assert.equal(rules.set('question',sample),true);
+const saved = JSON.stringify(rules.snapshot());
+assert.deepEqual(run(),{cue:'approval',gain:.25});
+assert.equal(run(),null); time += 400; assert.equal(run().cue,'approval');
+rules.set('question',{...sample,cue:'mute'}); assert.equal(run(),null);
+rules.restore(JSON.parse(saved)); assert.equal(run().gain,.25);
+assert.equal(rules.set('__proto__',sample),false);
+assert.equal(rules.set('question',{...sample,gain:NaN}),false);
+rules.set('question',{cue:'default',gain:1,cooldown:0}); assert.deepEqual(rules.snapshot(),{});
+console.log('Event rule tests passed');

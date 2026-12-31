@@ -1,0 +1,26 @@
+import assert from 'node:assert/strict';
+import {listenLive,liveIds} from '../src/live-host.js';
+import {installTransport} from '../src/live-transport.js';
+import {createLiveClient} from '../src/live-client.js';
+import {createEventRules} from '../src/rules.js';
+const handlers={},clean=[],received=[];
+let resource;
+const ctx={on(name,fn){handlers[name]=fn;return ()=>delete handlers[name]},effect(fn){clean.push(fn())},webServer:{register(route){resource=route.resource;return ()=>{};}}};
+const stop=listenLive(ctx,installTransport(ctx,liveIds));
+const rules=createEventRules(liveIds,['read']);
+rules.set('response_start',{cue:'read',gain:.25,cooldown:400});
+let finish;
+const finished=new Promise(resolve=>finish=resolve);
+const agent={id:'a'};
+const client=createLiveClient({keys:liveIds,request:(url,opts)=>resource(new Request('http://localhost'+url,opts),{principal:{kind:'owner'}}),status:s=>{
+  if(s!=='ready')return;
+  const frame=f=>handlers['agent/assistant-stream']({agent,frame:{attemptId:'test',...f}});
+  frame({type:'start'});
+  frame({type:'chunk',index:0,chunk:{type:'block-start',blockType:'text'}});
+  frame({type:'chunk',index:1,chunk:{type:'text-delta',text:'not forwarded'}});
+  frame({type:'end'});
+},receive(id,ids){assert.equal(id,'a');const sound=rules.resolve(ids,null);if(sound)received.push(sound);if(ids.includes('model_finish'))finish();}});
+const timeout=setTimeout(()=>{throw Error('bridge timeout')},2000);
+client.follow(['a']);await finished;clearTimeout(timeout);client.stop();stop();clean.forEach(fn=>fn());
+assert.deepEqual(received,[{cue:'read',gain:.25}]);
+console.log('PASS simulated Host -> transport -> Client -> sound selection');

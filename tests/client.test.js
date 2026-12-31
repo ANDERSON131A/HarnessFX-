@@ -308,13 +308,14 @@ test('roster events drive discovery without polling', async () => {
   h.dispose(); assert.equal(surviving.signal.aborted, true, 'plugin dispose stops everything');
 });
 
-test('roster beyond the fixed limit marks monitoring partial', async () => {
+test('roster beyond the selected limit reports skipped sessions, not a stream fault', async () => {
   const h = harness({ items: Array.from({ length: 10 }, (_, i) => summary(`s${i}`)) });
   h.plugin.apply(h.ctx); h.render();
   await h.choose(); h.enable(); await tick(); await tick();
   assert.equal(h.streams.length, 8);
   h.render();
-  assert.ok(h.statusText().includes('部分會話'));
+  h.find('span', n => n.children.some(text => typeof text === 'string' && text.includes('上限') && text.includes('(2)')));
+  assert.ok(!h.statusText().includes('部分會話'));
   h.unmount(); h.dispose();
 });
 
@@ -380,7 +381,7 @@ test('a faulted session is not silently resubscribed by roster refreshes', async
   h.unmount(); h.dispose();
 });
 
-test('a stream that ends on its own is re-subscribed by roster refreshes', async () => {
+test('a roster refresh respects the retry backoff after a stream ends', async () => {
   const h = harness();
   h.plugin.apply(h.ctx); h.render();
   await h.choose(); h.enable(); await tick(); await tick();
@@ -390,7 +391,10 @@ test('a stream that ends on its own is re-subscribed by roster refreshes', async
   assert.equal(h.statusText().includes('部分會話'), true);
   h.fire('api-session/added', summary('s1'));
   await tick(); await tick();
-  assert.ok(h.streamFor('s1') && h.streamFor('s1') !== s1, 'clean stream loss recovers on the next roster refresh');
+  await h.advance(999); assert.equal(h.streamFor('s1'),undefined);
+  await h.advance(1); await tick();
+  assert.ok(h.streamFor('s1') && h.streamFor('s1') !== s1);
+  assert.equal(h.streams.length,2);
   h.unmount(); h.dispose();
 });
 
@@ -407,9 +411,10 @@ test('connection reset replaces the old stream and clears pending reminders', as
   h.render();
   await tick();
   assert.equal(stream.signal.aborted, true);
-  assert.equal(h.timers.size, 0);
+  assert.deepEqual([...h.timers.values()].map(x=>x.delay),[10000], 'only new subscription watchdog remains');
   const next = h.streamFor('s1'); assert.ok(next && next !== stream);
   next.push({type:'ready'}); await tick(); h.render(); assert.match(h.statusText(), /正在監聽/);
+  assert.equal(h.timers.size,0);
   h.unmount(); h.dispose();
 });
 
@@ -420,7 +425,8 @@ test('disable stops every stream and clears reminders', async () => {
   await h.choose(file(p)); h.enable(); await tick(); await tick();
   h.streamFor('s1').push({ type: 'ready' });
   h.streamFor('s1').push(event('approval/asked', 1, { id: 'a' }));
-  await tick(); await h.advance(800); assert.equal(h.timers.size, 1);
+  await tick(); await h.advance(800);
+  assert.deepEqual([...h.timers.values()].map(x=>x.delay).sort((a,b)=>a-b),[5000,10000]);
   h.disable();
   await tick();
   assert.ok(h.streams.every((s) => s.signal.aborted));
@@ -580,6 +586,8 @@ test('a late playback rejection after reset cannot change reconnect status', asy
     h.sounds.forEach((sound) => sound.rejectPlay(new Error('late failure')));
     await tick(); h.render();
     assert.match(h.statusText(), /正在連接/);
+    assert.deepEqual([...h.timers.values()].map(x=>x.delay),[10000]);
+    h.streamFor('s1').push({type:'ready'}); await tick();
     assert.equal(h.timers.size, 0);
   } finally { h.unmount(); h.dispose(); }
 });

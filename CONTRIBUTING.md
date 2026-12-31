@@ -30,6 +30,8 @@ npm test
 
 ### 選用：本機整合測試
 
+在已設定 `DSH_INSTALL_DIR` 的 DSH 終端執行 `npm run test:sitl`。它使用該安裝的 Cordis 和 WebServer，僅在本機隨機埠模擬身分與事件，測試實際 HTTP 傳輸、卸載、重新掛載和模組快取，不存取正式服務或播放音效。
+
 如有合法取得的相容原始包，可僅在目前 PowerShell 設定 `HFX_ORIGINAL_ARCHIVE` 為該 `.tgz` 的完整路徑後執行 `npm test`。不必為此更改部署預設。
 
 在 DSH 桌面版提供 `DSH_INSTALL_DIR` 和 `DSH_NODE_EXECUTABLE` 的 PowerShell 環境，使用預設自動啟用的建置執行下列測試。它使用安裝版 Cordis 的依賴檢查及生命週期，但不連接真實會話。

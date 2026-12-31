@@ -62,6 +62,7 @@ export function createPackPlayer({ rng = Math.random, now = Date.now, onError = 
     for (const cancel of cancellations) cancel();
     for (const entry of [...active]) entry.stop();
     mixer.resetDuck();
+    endPreview();
   }
   function clear() {
     loadSerial++; generation++; for (const waiter of [...slotWaiters]) waiter.abort(); stopAll(); pending.clear(); pack = null; userPack = null; starter = null; selector = null; last.clear();
@@ -103,14 +104,17 @@ export function createPackPlayer({ rng = Math.random, now = Date.now, onError = 
     if (disposed || ticket !== loadSerial) return { status: 'superseded' };
     return commit(userPack, assets);
   }
-  async function playInternal(cue, { dynamic = true, signal, fadeInMs = 0 } = {}, loop = false) {
+  async function playInternal(cue, { dynamic = true, signal, fadeInMs = 0, preview = false, gain: eventGain = 1 } = {}, loop = false) {
     if (disposed) return { status: 'disposed' };
     if (signal?.aborted) return { status: 'aborted' };
     if (!pack) return { status: 'no-pack' };
+    const level = clampVolume(eventGain);
+    if (!level) return { status: 'muted' }; // Silent events must not duck or evict another voice.
     const time = now(), rule = Object.hasOwn(pack.rules, cue) ? pack.rules[cue] : null;
-    if (!loop && (pending.has(cue) || (rule && last.has(cue) && time - last.get(cue) < scaleCooldown(profileName, rule.cooldownMs)))) return { status: 'cooldown' };
+    if (!loop && !preview && (pending.has(cue) || (rule && last.has(cue) && time - last.get(cue) < scaleCooldown(profileName, rule.cooldownMs)))) return { status: 'cooldown' };
     let victim;
     if (active.size >= 5) {
+      if (preview) return { status: 'busy' };
       if (!ALERT_CUES.has(cue)) return { status: 'busy' };
       const candidates = [...active].filter(entry => !entry.alert);
       victim = candidates.find(entry => !entry.loop) || candidates[0];
@@ -120,9 +124,10 @@ export function createPackPlayer({ rng = Math.random, now = Date.now, onError = 
     if (choice.status !== 'selected') return { status: choice.status };
     const variant = choice.variant, asset = pack.assets[variant.asset];
     // Mutable so a profile switch can re-level a track that is already playing.
-    let gain = scaleGain(profileName, variant.gain);
+    const scaledGain = () => scaleGain(profileName, variant.gain) * level;
+    let gain = scaledGain();
     const ticket = generation;
-    if (!loop) pending.add(cue);
+    if (!loop && !preview) pending.add(cue);
     let url, audio, entry, mediaError = false, onAbort, cancel;
     try {
       const bytes = decode(asset.data);
@@ -135,7 +140,8 @@ export function createPackPlayer({ rng = Math.random, now = Date.now, onError = 
       audio.loop = loop;
       // Preparation failures must not evict another track or lower the BGM.
       if (victim) victim.cancel();
-      mixer.duck(mixer.busFor(cue));
+      // Previews are isolated: they never duck the buses behind them.
+      if (!preview) mixer.duck(mixer.busFor(cue));
       const superseded = new Promise(resolve => { cancel = () => resolve('superseded'); });
       let settleMedia;
       const mediaEnded = new Promise(resolve => { settleMedia = resolve; });
@@ -163,7 +169,7 @@ export function createPackPlayer({ rng = Math.random, now = Date.now, onError = 
       entry = { cue, alert: ALERT_CUES.has(cue), loop, waitForSlot,
         onPreempt(callback) { preempted = callback; return () => { if (preempted === callback) preempted = null; }; },
         setVolume(busGain) { audio.volume = busGain * gain * fadeFactor; },
-        reapplyGain() { gain = scaleGain(profileName, variant.gain); applyVolume(); },
+        reapplyGain() { gain = scaledGain(); applyVolume(); },
         cancel() { cancel(); entry.release(); preempted?.(); },
         stop(options = {}) {
           const fadeOutMs = Number.isFinite(options?.fadeOutMs) ? options.fadeOutMs : 0;
@@ -179,7 +185,8 @@ export function createPackPlayer({ rng = Math.random, now = Date.now, onError = 
         } };
       active.add(entry);
       audio.onended = () => { entry.release(); settleMedia('ended'); };
-      audio.onerror = () => { mediaError = true; entry.release(); settleMedia('playback-error'); if (ticket === generation && !disposed) onError(); };
+      // A preview reports failures through its own result, not the global onError.
+      audio.onerror = () => { mediaError = true; entry.release(); settleMedia('playback-error'); if (!preview && ticket === generation && !disposed) onError(); };
       const aborted = signal && new Promise(resolve => {
         onAbort = () => { entry.release(); resolve('aborted'); };
         signal.addEventListener('abort', onAbort, { once: true });
@@ -194,8 +201,8 @@ export function createPackPlayer({ rng = Math.random, now = Date.now, onError = 
       if (ticket !== generation || disposed) { entry.release(); return { status: 'superseded' }; }
       if (!active.has(entry)) return { status: 'playback-error' };
       if (loop && fadeInMs > 0) fade(1, fadeInMs);
-      last.set(cue, time);
-      return loop ? { status: 'played', track: entry } : { status: 'played', asset: variant.asset };
+      if (!preview) last.set(cue, time);
+      return loop || preview ? { status: 'played', track: entry, asset: variant.asset } : { status: 'played', asset: variant.asset };
     } catch (error) {
       if (entry) entry.release(); else if (url !== undefined) revokeUrl(url);
       if (ticket !== generation || disposed) return { status: 'superseded' };
@@ -203,10 +210,50 @@ export function createPackPlayer({ rng = Math.random, now = Date.now, onError = 
     } finally {
       if (cancel) cancellations.delete(cancel);
       if (onAbort) signal.removeEventListener('abort', onAbort);
-      if (!loop && ticket === generation) pending.delete(cue);
+      if (!loop && !preview && ticket === generation) pending.delete(cue);
     }
   }
-  function play(cue, options) { return playInternal(cue, options); }
+  const playbackOptions = value => typeof value === 'number' ? { gain: value } : value ?? {};
+  function play(cue, options) { return playInternal(cue, playbackOptions(options)); }
+  // Isolated short preview: uses the current pack sound and bus gains but
+  // ignores cooldowns, never ducks other buses, never steals a voice, and is
+  // capped by durationMs. Pressing again, an abort signal, stop()/clear()/
+  // load()/dispose() or the returned stop() all end it cleanly.
+  const PREVIEW_MS = 4000;
+  let previewSession = null;
+  function endPreview() {
+    const session = previewSession;
+    if (!session) return;
+    previewSession = null;
+    session.controller.abort();
+    if (session.timer !== null) { clearTimer(session.timer); session.timer = null; }
+    if (session.onOuter) { session.signal.removeEventListener('abort', session.onOuter); session.onOuter = null; }
+    session.track?.stop();
+  }
+  async function playPreview(cue, options) {
+    const { signal, durationMs = PREVIEW_MS, gain } = playbackOptions(options);
+    if (disposed) return { status: 'disposed' };
+    if (signal?.aborted) return { status: 'aborted' };
+    endPreview(); // Rapid presses replace the previous preview instead of stacking.
+    const controller = new AbortController();
+    const session = { controller, signal, track: null, timer: null, onOuter: null };
+    previewSession = session;
+    if (signal) {
+      session.onOuter = () => { if (previewSession === session) endPreview(); };
+      signal.addEventListener('abort', session.onOuter, { once: true });
+    }
+    // A preview is a single-shot sound, never a looping BGM track.
+    const result = await playInternal(cue, { dynamic: true, signal: controller.signal, preview: true, gain }, false);
+    if (result.status !== 'played') {
+      if (previewSession === session) endPreview();
+      return result.status === 'superseded' && controller.signal.aborted ? { status: 'aborted' } : result;
+    }
+    session.track = result.track;
+    const ms = Number.isFinite(durationMs) ? Math.max(0, durationMs) : PREVIEW_MS;
+    if (ms > 0) session.timer = setTimer(() => { if (previewSession === session) endPreview(); }, ms);
+    else endPreview();
+    return { status: 'played', preview: true, asset: result.asset, stop: () => { if (previewSession === session) endPreview(); } };
+  }
   // Returns a stoppable track or null for unavailable/failed/cancelled playback.
   // A normal transition can fade out; immediate stop always releases synchronously.
   async function startLoop(cue, { signal, fadeInMs = 0 } = {}) {
@@ -217,5 +264,5 @@ export function createPackPlayer({ rng = Math.random, now = Date.now, onError = 
     }
     return result.status === 'played' ? result.track : null;
   }
-  return { load, loadStarter, loadVerifiedStarter, play, startLoop, setVolume, setBus, getBus, setProfile, getProfile, clear, stop() { generation++; for (const waiter of [...slotWaiters]) waiter.abort(); stopAll(); pending.clear(); last.clear(); }, dispose() { if (!disposed) { clear(); disposed = true; mixer.dispose(); } } };
+  return { load, loadStarter, loadVerifiedStarter, play, playPreview, startLoop, setVolume, setBus, getBus, setProfile, getProfile, clear, stop() { generation++; for (const waiter of [...slotWaiters]) waiter.abort(); stopAll(); pending.clear(); last.clear(); }, dispose() { if (!disposed) { clear(); disposed = true; mixer.dispose(); } } };
 }
