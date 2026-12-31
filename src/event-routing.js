@@ -69,7 +69,7 @@ function fxObject(text) {
 }
 
 function fxCall(data) {
-  const ids = [], name = data.name, tool = fxLookup(fxRouteMaps.tools,name);
+  const ids = [], name = typeof data.name==='string' ? data.name.replace(/^functions\.(?=glob$|grep$)/,'') : data.name, tool = fxLookup(fxRouteMaps.tools,name);
   let success, failure, shell = false;
   if (tool === 'file_patch') {
     const patch = fxObject(data.arguments)?.input;
@@ -337,6 +337,8 @@ export function createFrameRouter() {
         if (jobs.delete(data.jobId) && jobs.size === 0 && !jobsOverflow) baseIds.push('job_all_complete');
         break;
     }
+    // Keep the file cue ahead of the generic parallel-start notification.
+    if (baseIds[0]==='file_glob'||baseIds[0]==='file_grep') return [baseIds[0],...ids,...baseIds.slice(1)];
     return [...ids,...baseIds];
   };
 }

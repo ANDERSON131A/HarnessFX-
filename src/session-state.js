@@ -9,7 +9,7 @@ export function createSessionState({ maxPending = 256 } = {}) {
   const snapshot = () => ({ phase: phase(), active, tools: tools.size, approvals: approvals.size, compactions: compactions.size, fault, degraded });
   const result = (accepted = false, cue = null, approval) => ({ accepted, cue, phase: phase(), ...(approval ? { approval } : {}), ...(fault ? { fault } : {}) });
   const reset = () => { watermark = -1; latestTurn = -1; turn = null; active = false; fault = null; degraded = false; respondedStep = null; tools.clear(); approvals.clear(); compactions.clear(); subagentCalls.clear(); };
-  const category = name => /search|browse|fetch/i.test(name) ? 'search' : /read|list|glob|scan/i.test(name) ? 'read' : /write|edit|patch/i.test(name) ? 'write' : 'shell';
+  const category = name => /search|browse|fetch|^(?:functions\.)?(?:glob|grep)$/i.test(name) ? 'search' : /read|list|glob|scan/i.test(name) ? 'read' : /write|edit|patch/i.test(name) ? 'write' : 'shell';
   // The original HarnessFX derived these cues from Host-only transient events
   // (assistant stream chunks, subagent lifecycle). Those never reach the
   // Client, so the durable equivalents stand in: a finalized assistant

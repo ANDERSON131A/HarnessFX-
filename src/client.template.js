@@ -200,7 +200,8 @@ window.__ModuleLoader__.load({
           if(automatic&&!savedRule&&['session_saved','tool_check','tool_execute','tool_post','session_status'].includes(sound.id))return;
           const classic=automatic && options.classic && !isKeyStroke(sound.id) && classicCue(sound.id);
           const synth = !classic && sound.id && synthetic(sound.id);
-          if (automatic && !isKeyStroke(sound.id) && options.expandedSounds && (synth?.cue==='read'||classic&&!important.has(classic))) {
+          const fileSearch=sound.id==='file_glob'||sound.id==='file_grep';
+          if (automatic && !fileSearch && !isKeyStroke(sound.id) && options.expandedSounds && (synth?.cue==='read'||classic&&!important.has(classic))) {
             const time=Date.now();
             if (time-lastAuto<180) return;
             lastAuto=time;

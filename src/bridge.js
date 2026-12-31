@@ -1,6 +1,6 @@
 // In-memory, read-only projection. Never publish raw identifiers or content.
 const validId = id => typeof id === 'string' && id.length > 0;
-const category = name => /search|browse|fetch/i.test(name) ? 'search'
+const category = name => /search|browse|fetch|^(?:functions\.)?(?:glob|grep)$/i.test(name) ? 'search'
   : /read|list|glob|scan/i.test(name) ? 'read'
   : /write|edit|patch/i.test(name) ? 'write' : 'shell';
 

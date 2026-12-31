@@ -192,6 +192,20 @@ test('local starter restores silently then plays real mapped cues, without a fil
   h.unmount(); h.dispose(); assert.equal(h.timers.size, 0);
 });
 
+test('file searches keep their scan cue immediately after another tool in classic mode',async()=>{
+  for(const name of ['glob','grep','functions.grep','functions.glob']){
+    const h=harness({script:source.replace('classic:!localDefaults.builtIn','classic:true')});
+    h.plugin.apply(h.ctx);h.render();const p=pack();p.rules.search=p.rules.read;
+    await h.choose(file(p));h.enable();await tick();
+    const stream=h.streamFor('s1');stream.push({type:'ready'});
+    stream.push(event('turn/start',1,{turn:1}));await tick();
+    stream.push(event('tool/call',2,{turn:1,callId:'first',name:'read'}));await tick();
+    const count=()=>h.sounds.filter(s=>!s.loop&&s.plays===1).length;
+    const before=count();stream.push(event('tool/call',3,{turn:1,callId:'second',name}));await tick();
+    assert.equal(count(),before+1,name);h.unmount();h.dispose();
+  }
+});
+
 test('empty roster recovers when a blank session starts running', async () => {
   const h = harness({items: [summary('s1',{blank:true})]});
   h.plugin.apply(h.ctx); h.render(); await h.choose(); h.enable(); await tick(); h.render();
