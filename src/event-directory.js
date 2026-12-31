@@ -60,8 +60,8 @@ function EventDirectory({lang,routing,saveNotice}) {
     const active = routing?.supported.has(r.id);
     const editing = selected===r.id;
     const update = patch => routing.change(r.id,{...rule,...patch});
-    const cue = rule.cue==='default' ? (r.defined ? r.id : 'synth') : rule.cue;
-    const playable = cue==='synth' || CUES.includes(cue);
+    const cue = rule.cue==='default' ? (r.defined ? r.id : routing?.classic ? classicCue(r.id) : 'synth') : rule.cue;
+    const playable = !!routing?.canPreview && rule.gain>0 && (cue==='synth' || CUES.includes(cue));
     const muted = rule.cue==='mute';
     const label = lang==='en' ? r.id.replace(/[_.]/g,' ') : r.label;
     const optionStyle = {background:'Canvas',color:'CanvasText'};
@@ -81,7 +81,7 @@ function EventDirectory({lang,routing,saveNotice}) {
         h('label',{style:flex},volume,h('input',{type:'range',min:0,max:100,step:1,disabled:muted,style:{flex:1,minWidth:40},value:Math.round(rule.gain*100),onChange:e=>update({gain:+e.target.value/100})}),`${Math.round(rule.gain*100)}%`),
         h('label',{style:flex},cooldown,h('input',{type:'number',min:0,max:60000,step:1,disabled:muted,style:{...control,width:90},value:rule.cooldown,onChange:e=>update({cooldown:Math.max(0,Math.min(60000,Math.round(+e.target.value)||0))})})),
         h('div',{style:flex},h('button',{type:'button',disabled:!playable,style:palette(false),onClick:()=>playable && routing.preview(cue,rule.gain,r.id)},cue==='synth'?`${preview} · ${synthLabel}`:preview),
-          cue!=='synth' && h('button',{type:'button',style:palette(false),onClick:()=>routing.preview('synth',rule.gain,r.id)},`${preview} · ${synthLabel}`),
+          cue!=='synth' && h('button',{type:'button',disabled:!playable,style:palette(false),onClick:()=>playable&&routing.preview('synth',rule.gain,r.id)},`${preview} · ${synthLabel}`),
           h('button',{type:'button',disabled:!changed,style:palette(false),onClick:()=>routing.change(r.id,{...originalEventRule})},reset),
           !playable && !muted && h('small',null,selectCue))));
   }

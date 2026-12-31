@@ -18,6 +18,18 @@ try {
   for(const bad of ['','id=%00','id=x&'.repeat(9),'id=one&cursor=1&cursor=2'])assert.equal((await poll(bad)).status,400);
   emit('one',['typing']);
   const base=await read('id=one');assert.deepEqual(base.events,[]);
+  const globals=await read('global=1');
+  emit(null,['question'],{agents:1});
+  assert.deepEqual((await read('global=1&cursor='+globals.cursor)).events,[{id:null,ids:['question']}]);
+  assert.equal((await poll('global=1&global=1')).status,400);
+  const scoped=await read('id=three');
+  emit('three',[],{tps:24,estimatedTps:10,agents:3,anything:'secret'});
+  emit('three',[],{tps:Infinity,estimatedTps:-1,agents:1.2});
+  emit('three',['typing'],{estimatedTps:2.1,secret:'secret'});
+  assert.deepEqual((await read(query(scoped.cursor,'three'))).events,[
+    {id:'three',ids:[],metrics:{tps:24,agents:3}},
+    {id:'three',ids:['typing'],metrics:{estimatedTps:2.1}},
+  ]);
   const multi=await read('id=one&id=two');
   const pending=read(query(base.cursor));
   assert.equal((await poll(query(base.cursor))).status,409);

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { liveMetrics } from './live-client.js';
 
 const headers = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
   'Cross-Origin-Resource-Policy': 'same-origin' };
@@ -35,13 +36,15 @@ export function installTransport(ctx, liveIds) {
     if (origin && !['http:','https:'].some(protocol => origin === `${protocol}//${request.headers.get('host')}`)) return fail(403);
     if (disposed || request.signal.aborted || peer.signal?.aborted) return fail(503);
     const params = new URL(request.url).searchParams, ids = params.getAll('id');
-    if (!ids.length || ids.length > 8 || !ids.every(validId) || params.getAll('cursor').length > 1) return fail(400);
-    const scope = JSON.stringify(ids.sort());
+    const global = params.get('global') === '1';
+    if (params.getAll('global').length > 1 || (params.has('global') && !global) ||
+        (!global && !ids.length) || ids.length > 8 || !ids.every(validId) || params.getAll('cursor').length > 1) return fail(400);
+    const scope = JSON.stringify([ids.sort(),global]);
     const client = clients.get(params.get('cursor'));
     if (!client || client.scope !== scope) {
       // Missing, expired, restarted, or changed subscription: baseline only.
       if (clients.size >= 64) return fail(429);
-      return reply({scope,ids:new Set(ids),queue:[]});
+      return reply({scope,ids:new Set(ids),global,queue:[]});
     }
     if (client.wake) return fail(409);
     clearTimeout(client.timer);
@@ -69,14 +72,15 @@ export function installTransport(ctx, liveIds) {
       unregister();
     };
   });
-  return (id,ids) => {
-    if (disposed || !clients.size || !validId(id) || !Array.isArray(ids)) return;
+  return (id,ids,rawMetrics) => {
+    if (disposed || !clients.size || (id !== null && !validId(id)) || !Array.isArray(ids)) return;
     const keys = [...new Set(ids.filter(key=>typeof key === 'string' && allowed.has(key)))];
-    if (!keys.length) return;
-    const item = {at:Date.now(),event:{id,ids:keys}};
+    const metrics = id !== null && liveMetrics(rawMetrics);
+    if (!keys.length && !metrics) return;
+    const item = {at:Date.now(),event:{id,ids:keys,...(metrics ? {metrics} : {})}};
     // reply rotates the cursor, so iterate a snapshot rather than the live Map.
     for (const client of [...clients.values()]) {
-      if (!client.ids.has(id)) continue;
+      if (id === null ? !client.global : !client.ids.has(id)) continue;
       if (client.queue.length >= 64) client.queue.shift();
       client.queue.push(item);
       client.wake?.(true);

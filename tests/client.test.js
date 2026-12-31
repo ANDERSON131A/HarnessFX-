@@ -188,7 +188,7 @@ test('local starter restores silently then plays real mapped cues, without a fil
   assert.ok(h.sounds.some(sound => !sound.loop && sound.plays === 1));
   assert.ok(h.sounds.some(sound => sound.loop));
   h.render();
-  assert.match(h.find('small').children[0], /已連線 1\/1 個會話 · 收到事件 1 · 已播放提示音 1/);
+  assert.match(h.find('small',n=>String(n.children[0]).includes('收到事件')).children[0], /已連線 1\/1 個會話 · 收到事件 1 · 已播放提示音 1/);
   h.unmount(); h.dispose(); assert.equal(h.timers.size, 0);
 });
 

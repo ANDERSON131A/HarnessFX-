@@ -53,7 +53,7 @@ const chrome = {
     limit: 'Session limit', otherCues: 'Ordinary sounds from other sessions', bridge: 'Agent monitor bridge',
     focusReady: 'Focus available', focusNone: 'No focusable session right now',
     retry: 'Retry', retries: 'Retries', overflow: 'More eligible sessions than the limit; extras are skipped.',
-    play: 'Play', phases: { waiting: 'Waiting for activity', executing: 'Executing', thinking: 'Thinking' },
+    play: 'Play', phases: { waiting: 'Waiting', executing: 'Executing', thinking: 'Thinking', responding:'Responding' },
     nextBuiltIn: 'Next start: built-in sounds', nextOriginal: 'Next start: original archive',
     autoEnable: 'Auto-enable', manualEnable: 'Manual enable', cancelAuto: 'Cancel auto-enable on next start',
     builtinLoaded: 'Built-in sounds: loaded',
@@ -71,7 +71,7 @@ const chrome = {
     limit: '会话上限', otherCues: '其他会话一般音效', bridge: '代理监视桥接',
     focusReady: '焦点可用', focusNone: '当前没有可聚焦的会话',
     retry: '重试', retries: '重试次数', overflow: '符合条件的会话超过上限，其余跳过。',
-    play: '试听', phases: { waiting: '等待活动', executing: '执行中', thinking: '思考中' },
+    play: '试听', phases: { waiting: '等待中', executing: '执行中', thinking: '思考中', responding:'回复中' },
     nextBuiltIn: '下次启动：内置音效包', nextOriginal: '下次启动：原始音效包',
     autoEnable: '自动启用', manualEnable: '手动启用', cancelAuto: '取消下次自动启用',
     builtinLoaded: '内置音效：已载入',
@@ -89,7 +89,7 @@ const chrome = {
     limit: '會話上限', otherCues: '其他會話一般音效', bridge: '代理監視橋接',
     focusReady: '焦點可用', focusNone: '目前沒有可聚焦的會話',
     retry: '重試', retries: '重試次數', overflow: '符合條件的會話超過上限，其餘跳過。',
-    play: '試聽', phases: { waiting: '等待活動', executing: '執行中', thinking: '思考中' },
+    play: '試聽', phases: { waiting: '等待中', executing: '執行中', thinking: '思考中', responding:'回覆中' },
     nextBuiltIn: '下次啟動：內建音效包', nextOriginal: '下次啟動：原始音效包',
     autoEnable: '自動啟用', manualEnable: '手動啟用', cancelAuto: '取消下次自動啟用',
     builtinLoaded: '內建音效：已載入',
@@ -137,10 +137,15 @@ export function renderSettings(v) {
     ['active', c.modeActive], ['focused', c.modeFocused], ['all', c.modeAll],
   ];
   const limits = [1, 4, 8];
+  const [adaptive,classic,system,original,pure,hybrid,estimate,report,standby,fallback]=lang==='en'
+    ? ['Adaptive tempo','Classic cue palette','Interface & global sounds','Original','Spectral','Hybrid','estimated','request average','Waiting for activity','Using original audio']
+    :lang==='zh-CN'?['跟随输出速度','经典音色映射','界面与全局音效','原音','频谱再合成','混合','估算','请求均值','等待活动','已退回原音']
+    :['跟隨輸出速度','經典音色映射','介面與全域音效','原音','頻譜再合成','混合','估算','請求均值','等待活動','已退回原音'];
+  const state=v.pulseView;
 
   return h('div', { style: { display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 10, width: '100%', maxWidth:540, lineHeight:1.5 } },
     h('div', { style: { ...row, width:'100%', padding:'10px 12px', boxSizing:'border-box', borderRadius:10, background:'color-mix(in srgb, currentColor 6%, transparent)' } },
-      h('span',{style:{width:8,height:8,borderRadius:'50%',background:status==='waiting'?'#29b58e':enabled?'#dca043':'currentColor'}}),
+      h('span',{style:{width:8,height:8,borderRadius:'50%',background:enabled?'AccentColor':'currentColor',opacity:enabled?1:.5}}),
       h('div', { role: 'status', style: { flex:1 } }, t(status)),
       enabled && v.targetCount > 0 ? h('span',{style:{fontVariantNumeric:'tabular-nums'}},`${v.connected}/${v.targetCount}`) : null,
       phase && !muted ? h('strong', null, c.phases[phase]) : null),
@@ -154,6 +159,12 @@ export function renderSettings(v) {
       h('button', { type: 'button', style: palette(muted), 'aria-pressed': muted, onClick: toggleMute }, t(muted ? 'unmute' : 'mute')),
       h('button', { type: 'button', style: palette(false), onClick: testOutput, title:c.noPack }, c.test)),
 
+    section('Pulse · '+(lang==='en'?'Adaptive music':lang==='zh-CN'?'适应性音乐':'適應性音樂')+' · '+(state?`${state.rate.toFixed(3)}×`:standby),'pulse',h,[
+      h('small',{key:'help'},lang==='en'?'Tempo and rendering affect live background loops only. Previews use source audio. Classic maps events to the current pack. Explicit rules override automatic choices.':lang==='zh-CN'?'变速与再合成仅影响工作背景音乐，试听播放原素材。经典映射使用当前音效包，自定义规则优先。':'變速與再合成只影響工作背景音樂，試聽播放原素材。經典映射使用目前音效包，自訂規則優先。'),
+      h('div',{key:'music',style:row},['original','pure','hybrid'].map((mode,i)=>h('button',{key:mode,type:'button',style:palette(v.renderer===mode),'aria-pressed':v.renderer===mode,onClick:()=>setOption('renderer',mode)},[original,pure,hybrid][i]))),
+      h('div',{key:'controls',style:row},[['adaptive',adaptive],['classic',classic],['systemSounds',system]].map(([key,label])=>h('button',{type:'button',key,style:palette(v[key]),'aria-pressed':!!v[key],onClick:()=>setOption(key,!v[key])},`${label} · ${v[key]?'ON':'OFF'}`))),
+      h('small',{key:'pulseStatus',style:{fontVariantNumeric:'tabular-nums'}},state?.tps?`${state.tps.toFixed(1)} TPS (${state.estimated?estimate:report})`:'TPS —',state?` · Energy ${Math.round(state.energy*100)}%`:'',v.fallback?` · ${fallback}`:''),
+    ]),
     section(c.monitor, 'monitor', h, [
       h('small',{key:'live'},'Host · ',(lang==='en' ? {idle:'On demand',connecting:'Connecting',ready:'Live',offline:'Unavailable · using session events'} : lang==='zh-CN' ? {idle:'按需连接',connecting:'连接中',ready:'实时监听中',offline:'未连接 · 使用会话事件'} : {idle:'按需連線',connecting:'連線中',ready:'即時監聽中',offline:'未連線 · 使用會話事件'})[v.liveStatus]),
       phase ? h('span', { key: 'phase', style: { opacity: .85 } }, c.phases[phase] ?? phase) : null,
@@ -186,7 +197,7 @@ export function renderSettings(v) {
       ...buses.map(([bus, label]) => h('div', { key: bus, style: { display: 'grid', gridTemplateColumns: '5em minmax(0, 1fr) 3.5em auto', columnGap: 8, rowGap: 2, alignItems: 'center', width: '100%', maxWidth: 520 } },
         h('span', { style: { opacity: .75 } }, t(label)),
         h('input', { type: 'range', min: 0, max: 1, step: 0.05, value: player.getBus(bus), 'aria-label': t(label),
-          style: { width: '100%',minWidth:0,margin:0,accentColor:'#36aa90' }, onChange: (event) => setVolume(bus, Number(event.target.value)) }),
+          style: { width: '100%',minWidth:0,margin:0,accentColor:'auto' }, onChange: (event) => setVolume(bus, Number(event.target.value)) }),
         h('span', { style: { opacity: .75, minWidth: 36, textAlign: 'right' } }, `${Math.round(player.getBus(bus) * 100)}%`),
         h('button', { type: 'button', style: palette(false), disabled:muted||loading||!selected, 'aria-label':`${c.play} ${t(label)}`, onClick: () => preview(busPreviewCue[bus]) }, c.play))),
       h('strong',{key:'source'},customPack ? 'HFX JSON' : builtIn && starterLoaded ? c.builtinLoaded : t(starterLoaded ? 'starterPresent' : 'starterAbsent'),v.personal ? ' · MP3' : ''),

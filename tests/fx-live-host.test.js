@@ -29,12 +29,12 @@ for(const [custom,cue] of [['secret','question_answered'],['','question_skipped'
   const promise=Promise.resolve({answers:[{selected:[],custom}]});
   assert.equal(fire('user-questions/request',{agent,questions:[{question:'secret'}]},()=>promise),promise);
   await promise;fire('agent/resumed',wait);
-  assert.deepEqual(out.splice(0),[['session','question','agent_paused'],['session',cue,'agent_resumed']]);
+  assert.deepEqual(out.splice(0),[['session','question','agent_paused'],['session',cue,'agent_resumed','waiting_cleared']]);
 }
 const rejected=Promise.reject(new Error('expected'));
 await assert.rejects(fire('user-questions/request',{agent,questions:[]},()=>rejected),/expected/);
 assert.deepEqual(out.splice(0),[['session','question']]);
 fire('agent/paused',{agent,id:'pause'});await Promise.resolve();fire('agent/resumed',{agent,id:'pause'});
-assert.deepEqual(out.splice(0),[['session','agent_paused'],['session','agent_resumed']]);
+assert.deepEqual(out.splice(0),[['session','agent_paused'],['session','agent_resumed','waiting_cleared']]);
 fire('agent/paused',{agent,id:'pending'});dispose();await Promise.resolve();assert.equal(events.size,0);assert.equal(out.length,0);
 console.log(`PASS: ${liveIds.length} declared Host cue IDs, stream, throttle, children, question decisions, teardown`);

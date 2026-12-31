@@ -24,14 +24,18 @@ const modules = [transform(pack), `const { importStarter } = (() => {\n${transfo
 if (/^\s*(?:import|export)\s/m.test(modules)) throw new Error('Unsupported module syntax');
 export async function bundle(config) {
   const local = await deployment(config);
-  const routes = await Promise.all(['rules','event-routing','live-client','synthetic'].map(async name => transform(await readFile(resolve(root,`src/${name}.js`),'utf8'))));
+  const routes = await Promise.all(['rules','event-routing','live-client','synthetic','soundscape','ui-events','pulse','resynth'].map(async name => {
+    const source=await readFile(resolve(root,`src/${name}.js`),'utf8');
+    const names=[...source.matchAll(/^export (?:async )?(?:function|class|const) (\w+)/gm)].map(m=>m[1]).join(',');
+    return `const {${names}} = (() => {\n${transform(source)}\nreturn {${names}};\n})();`;
+  }));
   routes.push(`const liveIds = ${JSON.stringify(liveIds)};`);
   return client.replace(marker, () => `${marker}\n${modules}\n${routes.join('\n')}\nconst eventSlots = ${JSON.stringify(slots)};\nconst eventIds = eventSlots.map(row=>row[1]);\nconst renderSettings = (() => {\n${transform(view)}\nreturn renderSettings;\n})();\nconst localDefaults = ${JSON.stringify(local)};\n`);
 }
 export async function build(output, config) {
   await atomicWrite(output, await bundle(config));
 }
-if (resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const clean = process.argv[2] === '--clean';
   const output = !clean && process.argv[2] ? resolve(process.argv[2]) : outputPath;
   await build(output, clean ? {} : await readLocal());

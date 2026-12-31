@@ -1,0 +1,69 @@
+<!doctype html>
+<!-- HarnessFX offline listening lab -->
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; media-src blob:; worker-src blob:; img-src data:">
+<title>HarnessFX · Pulse 試聽室</title>
+<style>@@style@@</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M6 3l15 9-15 9Z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path stroke-width="5" d="M8 5v14m8-14v14"/></symbol>
+  <symbol id="i-restart" viewBox="0 0 24 24"><path d="M5 5v14m14-14L8 12l11 7Z"/></symbol>
+  <symbol id="i-vol" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3Zm13-1q4 4 0 8m3-11q7 7 0 14"/></symbol>
+</defs></svg>
+<main>
+<header><div class="brand"><svg viewBox="0 0 44 36" aria-hidden="true"><path d="M2 19h5l4-11 6 22 6-26 5 21 5-13 4 7h5"/></svg>HarnessFX <span>/</span> <b>Pulse 試聽室</b></div><small><i></i> 離線模式</small></header>
+<div class="rack">
+<section class="card tape">
+  <nav aria-label="背景音樂" class="options songs">
+    <button data-song="thinking" aria-pressed="true">思考 <small>01</small></button>
+    <button data-song="executing" aria-pressed="false">執行 <small>02</small></button>
+    <button data-song="waiting" aria-pressed="false">等待 <small>03</small></button>
+  </nav>
+  <div class="row title"><div><small>STUDIO &nbsp; / &nbsp; 0.3.1</small><h1 id="song">Thinking</h1></div>
+  <div class="speed"><output id="rate">1.000×</output><small id="bpm">原曲節拍分析中</small></div></div>
+  <div class="scrub"><canvas id="wave" aria-hidden="true"></canvas><input type="range" id="seek" min="0" max="1000" value="0" aria-label="播放位置" disabled></div>
+  <div class="row time"><span id="elapsed">00:00.00</span><span>循環播放</span><span id="duration">00:00.00</span></div>
+  <div class="row transport"><button id="play" class="primary" disabled><svg aria-hidden="true"><use href="#i-play"/></svg><span>播放</span></button>
+  <button id="restart" aria-label="回到開頭" title="回到開頭" disabled><svg aria-hidden="true"><use href="#i-restart"/></svg></button>
+  <label class="volume"><svg aria-hidden="true"><use href="#i-vol"/></svg><input id="volume" aria-label="音量" type="range" min="0" max="100" value="40"><output for="volume">40%</output></label></div>
+  <div class="options modes" role="group" aria-label="渲染方式">
+    <button data-mode="original" aria-pressed="true"><b>A</b> 原音</button>
+    <button data-mode="pure" aria-pressed="false" disabled><b>B</b> 純合成</button>
+    <button data-mode="hybrid" aria-pressed="false" disabled><b>C</b> 混合</button>
+  </div>
+  <p id="detail">原始立體聲 MP3，以瀏覽器內建保調模式變速。</p>
+  <div class="row status"><span id="status" role="status">正在本機分析音訊…</span><span id="bytes"></span></div>
+</section>
+<section class="card controls">
+  <div class="row"><h2>Agent 模擬</h2><button class="link" id="reset">重設</button></div>
+  <div class="row switches"><label><input id="adaptive" type="checkbox" checked> 動態變速</label><label><input id="demo" type="checkbox"> 自動起伏</label></div>
+  <div id="sliders">
+    <label>輸出速度 <output for="tps"></output><input aria-label="每秒 Token 數" type="range" id="tps" value="30" min="0" max="160"></label>
+    <label>工具活動 <output for="tools"></output><input aria-label="工具活動數" type="range" id="tools" value="0" min="0" max="8"></label>
+    <label>子代理 <output for="agents"></output><input aria-label="子代理數量" type="range" id="agents" value="0" min="0" max="12"></label>
+  </div>
+  <div class="energy"><div class="row">活力值 <output id="energyValue">0%</output></div><div class="bar"><div id="energy"></div></div></div>
+  <p id="simulation">TPS 為模擬值，不連線到 DSH。工具與子代理影響活力值，開啟分層混音可聽見差異。</p>
+</section>
+<section class="card spectrum">
+  <div class="row"><h2>輸出頻譜</h2><small id="load" title="DSP 處理時間佔一個音訊區塊的比率，並非整機 CPU 使用率"></small><small id="level">−∞ dBFS</small></div>
+  <canvas id="scope" aria-label="即時輸出頻譜"></canvas><div class="row time"><span>40 Hz</span><span>250</span><span>1 k</span><span>4 k</span><span>16 kHz</span></div>
+</section>
+<section class="card mix">
+  <div class="row"><h2>分層混音</h2><label><input id="dynamic" type="checkbox" disabled> 跟隨活力值</label></div>
+  <p id="mixInfo">切換到 B 或 C，調整頻段及瞬態。</p>
+  <div id="layers"></div>
+</section>
+</div>
+<footer>只在本機分析與播放。分層為頻譜拆分，不是原始樂器音軌。<span>空白鍵：播放 / 暫停　·　A / B / C：切換版本</span></footer>
+</main>
+<script id="dsp">const DSP=@@dsp@@;</script>
+<script>'use strict';const Pulse=@@pulse@@,tracks=@@tracks@@;
+@@controls@@</script>
+</body>
+</html>

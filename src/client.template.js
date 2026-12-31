@@ -59,8 +59,14 @@ window.__ModuleLoader__.load({
         // Monitoring lives at plugin scope, not inside a page component, so it
         // survives leaving the settings page. Only an explicit output test
         // can play without a pack. It never subscribes to sessions.
-        const player = createPackPlayer({ onError: () => fail('blocked') });
-        const background = createBackgroundController({ fadeInMs: 350, fadeOutMs: 450, start: player.startLoop });
+        let fallback=false;
+        const music=createMusicOutput({mode:()=>options.renderer,prepare:prepareResynth,analyze:analyzeStudio,render:createResynth,onFallback(){fallback=true;notifyActivity();}});
+        const player = createPackPlayer({ makeMusic:music.makeMusic, onError: () => fail('blocked') });
+        let loopRule=null;
+        const background = createBackgroundController({ fadeInMs: 350, fadeOutMs: 450, start(cue,opts){
+          if(!loopRule)return null;
+          return player.startLoop(loopRule.cue,{...opts,gain:loopRule.gain,synth:loopRule.synth});
+        }});
         let reminder = null;
         let disposed = false;
         let muted = false;
@@ -76,8 +82,10 @@ window.__ModuleLoader__.load({
         let loadEpoch = 0;
         let status = 'noFile';
         let partial = false, personal = false, customPack = false;
-        const options = { mode: 'active', limit: MAX_SESSIONS, otherCues: false, monitor: false, expandedSounds: true };
+        const options = { mode: 'active', limit: MAX_SESSIONS, otherCues: false, monitor: false, expandedSounds: true,
+          adaptive:true,renderer:'original',classic:!localDefaults.builtIn,systemSounds:false };
         const validOption = (key, value) => key === 'mode' ? ['active','focused','all'].includes(value)
+          : key === 'renderer' ? ['original','pure','hybrid'].includes(value)
           : key === 'limit' ? [1,4,8].includes(value) : typeof value === 'boolean';
         let focused = null, phase = null, overflow = 0, chosen = new Map();
         const retries = new Map(), views = new Map(), viewListeners = new Set();
@@ -126,34 +134,78 @@ window.__ModuleLoader__.load({
         const eventRules = createEventRules(eventIds, CUES);
         const synthetic = createSynthBank(eventIds);
         let lastAuto = -Infinity;
-        const wired = new Set([...supportedEvents,...liveIds,'approval_reminder','theme_change','locale_change','session_status','session_add','session_remove']);
+        const sc=createSoundscape();
+        let lastFocus=null, approvalIds=['approval'], pulseTimer=null, pulseView=null,stopUi,uiEnabled=false;
+        const wired = new Set([...supportedEvents,...liveIds,...soundscapeIds,...uiEventIds,'ui_session_switch','approval_reminder','theme_change','locale_change','session_status','session_add','session_remove']);
+        function tickPulse(){
+          if(disposed||muted||!enabled)return;
+          const now=performance.now(), entry=sessions.get(lastBackground);
+          const ids=sc.tick({focused,mode:options.mode,otherCues:options.otherCues});
+          if(ids.length)notifyEvent(ids,null);
+          if(!entry||!phase){pulseView=null;return;}
+          const fresh=now-entry.sampleAt<1800;
+          const tps=fresh?entry.tps:null;
+          const state=entry.pulse.update({now,tps,phase,agents:entry.agents,tools:entry.state.snapshot().tools,error:entry.error,progress:entry.progress});
+          entry.error=false;
+          if(!options.adaptive)state.rate=1;
+          pulseView={...state,tps,estimated:fresh&&entry.estimated};
+          player.pulse(options.adaptive?state:{rate:1,energy:1,focus:1,complexity:1,tension:1});
+          notifyActivity();
+        }
+        function syncPulse(){
+          const run=enabled&&!muted&&!disposed&&sessions.size>0;
+          if(run&&pulseTimer===null&&typeof setInterval==='function')pulseTimer=setInterval(tickPulse,250);
+          if(!run){if(pulseTimer!==null)clearInterval(pulseTimer);pulseTimer=null;pulseView=null;}
+        }
+        function systemEvent(ids){
+          if(!enabled||muted||disposed)return;
+          const rules=eventRules.snapshot();
+          const candidates=sc.event(null,ids,{focused});
+          if(ids.some(k=>/^(network_)?(offline|online)$/.test(k)))aggregateBackground();
+          if(options.systemSounds||candidates.some(id=>rules[id]))notifyEvent(candidates,null);
+        }
         let liveStatus = 'idle';
         const live = createLiveClient({keys:liveIds,status(value){liveStatus=value; if(!disposed) notify();},
-          receive(id,ids){
+          receive(id,ids,metrics){
+            if(id===null)return systemEvent(ids);
             const entry = sessions.get(id);
             if (!entry || !chosen.has(id)) return;
+            const speed=metrics?.tps??metrics?.estimatedTps;
+            if(Number.isFinite(speed)&&speed>0){entry.sampleAt=performance.now();entry.tps=speed;entry.estimated=metrics.tps==null;}
+            if(Number.isFinite(metrics?.agents))entry.agents=metrics.agents;
+            if(!ids.length)return;
+            if(ids.includes('response_start'))entry.responding=true;
+            if(ids.some(key=>['model_finish','model_request','thinking_start'].includes(key)))entry.responding=false;
+            ids=sc.event(id,ids,{focused});
+            aggregateBackground();
             if (focused && focused !== id && options.mode !== 'all' && (options.mode === 'focused' || (!options.otherCues && !ids.includes('question')))) return;
             notifyEvent(ids,null,entry.controller.signal);
           }});
         function syncLive(){
           const rules = eventRules.snapshot();
-          const wanted = enabled && !muted && !disposed && (options.expandedSounds || liveIds.some(id=>rules[id]?.gain > 0 && (rules[id].cue==='synth'||CUES.includes(rules[id].cue))));
+          const nextUi=options.systemSounds||uiEventIds.some(id=>rules[id]);
+          uiEnabled=nextUi;stopUi?.ready?.();
+          const wanted = enabled && !muted && !disposed && (options.adaptive || options.systemSounds || options.expandedSounds || [...liveIds,...soundscapeIds].some(id=>rules[id]));
           if (wanted && (typeof fetch !== 'function' || typeof URLSearchParams !== 'function')) {
             live.stop(); liveStatus = 'offline'; return;
           }
-          live.follow(wanted ? [...sessions.keys()].filter(id=>chosen.has(id)) : []);
+          live.follow(wanted ? [...sessions.keys()].filter(id=>chosen.has(id)) : [],wanted);
         }
         function notifyEvent(ids, base, signal) {
           if (muted || !enabled || disposed || signal?.aborted) return;
           const sound = eventRules.resolve(ids, base, options.expandedSounds);
           if (!sound) return;
-          const synth = sound.id && synthetic(sound.id);
-          if (synth && options.expandedSounds && !eventRules.snapshot()[sound.id] && synth.cue==='read') {
+          const savedRule=sound.id && eventRules.snapshot()[sound.id];
+          const automatic=sound.id && (!savedRule||savedRule.cue==='default');
+          if(automatic&&!savedRule&&['session_saved','tool_check','tool_execute','tool_post','session_status'].includes(sound.id))return;
+          const classic=automatic && options.classic && classicCue(sound.id);
+          const synth = !classic && sound.id && synthetic(sound.id);
+          if (automatic && options.expandedSounds && (synth?.cue==='read'||classic&&!important.has(classic))) {
             const time=Date.now();
             if (time-lastAuto<180) return;
             lastAuto=time;
           }
-          player.play(synth?.cue ?? sound.cue,{gain:sound.gain,synth}).then(result => {
+          player.play(classic || synth?.cue || sound.cue,{gain:sound.gain,synth}).then(result => {
             if (disposed || signal?.aborted || !enabled) return;
             if (result.status === 'played') { played++; notifyActivity(); }
             if (result.status === 'playback-error') fail('blocked');
@@ -283,6 +335,7 @@ window.__ModuleLoader__.load({
           if (!entry) return;
           entry.controller.abort();
           sessions.delete(id);
+          sc.forget(id);syncPulse();
           reminder?.clearScope(id);
         }
         function stopAllSessions() {
@@ -291,24 +344,35 @@ window.__ModuleLoader__.load({
           for (const id of [...sessions.keys()]) stopSession(id);
           for (const row of retries.values()) clearTimeout(row.timer);
           retries.clear(); chosen.clear(); overflow = 0; phase = null; lastBackground = null;
+          sc.reset();syncPulse();
           clearTimeout(uiTimer); uiTimer = null;
         }
         function aggregateBackground() {
+          syncPulse();
           if (muted || !enabled) { phase = null; return background.setPhase(null); }
-          const rank = { waiting: 3, executing: 2, thinking: 1 };
+          const rank = { waiting: 4, executing: 3, responding:2, thinking: 1 };
           let next = null, owner = null;
           for (const [id,entry] of sessions) {
             if (options.mode !== 'all' && focused && id !== focused) continue;
             const snap = entry.state.snapshot();
             const p = snap.phase === 'waiting' ? 'waiting' :
               options.monitor && id === focused && entry.running && [...views.values()].some(v => v.id === id && v.busy) ? 'executing' :
-              snap.phase || (entry.running && entry.ready ? 'thinking' : null);
+              entry.responding && snap.phase==='thinking' ? 'responding' : snap.phase || (entry.running && entry.ready ? 'thinking' : null);
             if (!p) continue;
             if (options.mode === 'active' && !focused && id === lastBackground) { next = p; owner = id; break; }
             if ((rank[next] ?? 0) < rank[p]) { next = p; owner = id; }
           }
           lastBackground = owner; phase = next;
-          background.setPhase(phase);
+          const detail=sc.detail(owner,phase),base=phase?`bgm.${phase}`:null;
+          const rules=eventRules.snapshot();
+          const key=[detail,base].find(k=>k&&rules[k]);
+          const choice=rules[key];
+          const cue=choice && choice.cue!=='default'?choice.cue:base;
+          const synth=cue==='synth'?synthetic(key):null;
+          const nextRule=cue&&cue!=='mute'&&choice?.gain!==0?{cue:synth?.cue??cue,gain:choice?.gain??1,synth}:null;
+          if(loopRule?.cue!==nextRule?.cue||loopRule?.gain!==nextRule?.gain||loopRule?.synth?.id!==nextRule?.synth?.id)background.stop();
+          loopRule=nextRule;
+          background.setPhase(loopRule?(phase||'waiting'):null);
         }
         refreshBackground = aggregateBackground;
 
@@ -348,8 +412,10 @@ window.__ModuleLoader__.load({
           const controller = new AbortController();
           let lastSequence = -1;
           const state = createSessionState();
-          const entry = { state, controller, running: chosen.get(id) === true, ready: false };
+          const routeFrame=createFrameRouter();
+          const entry = { state, controller, pulse:createPulse(),running: chosen.get(id) === true, ready: false };
           sessions.set(id, entry);
+          sc.sync(id,entry.running);
           const watchdog = setTimeout(() => streamLost(id, controller, attempt), 10000);
           controller.signal.addEventListener('abort', () => clearTimeout(watchdog), {once:true});
           (async () => {
@@ -380,16 +446,28 @@ window.__ModuleLoader__.load({
                   aggregateBackground(); notify();
                   break;
                 }
-                if (!outcome.accepted && frame.event.type === 'turn/end') aggregateBackground();
+                if(['turn/end','turn/start','tool/call'].includes(frame.event.type))entry.responding=false;
+                if(frame.event.type==='turn/start'){entry.sampleAt=undefined;entry.progress=null;entry.agents=0;}
+                const candidates=routeFrame(frame.event,outcome.cue,outcome.accepted);
                 const action = outcome.approval;
-                if (action?.action === 'asked') reminder?.asked(action.id, id);
+                if(action?.action==='asked'&&!candidates.includes('approval'))candidates.push('approval');
+                const ids=sc.event(id,candidates,{event:frame.event,base:outcome.cue,accepted:outcome.accepted,focused});
+                const progress=ids.find(k=>/^progress_\d+$/.test(k));
+                if(progress)entry.progress=Number(progress.slice(9))/100;
+                if(ids.includes('retry_success'))entry.error=false;
+                else if(ids.some(k=>/error|fail|retry/.test(k)))entry.error=true;
+                if (!outcome.accepted && frame.event.type === 'turn/end') aggregateBackground();
+                if (action?.action === 'asked') {
+                  approvalIds=['approval',...ids.filter(k=>k!=='approval')];
+                  reminder?.asked(action.id, id);
+                  if(ids.includes('approval_multiple')&&eventRules.snapshot().approval_multiple)notifyEvent(['approval_multiple'],null,controller.signal);
+                }
                 if (action?.action === 'decided') reminder?.decided(action.id, id);
                 if (action?.action === 'clear') reminder?.clearScope(id);
-                if (outcome.accepted) aggregateBackground();
+                if (outcome.accepted||ids.length) aggregateBackground();
                 const audible = !focused || focused === id || options.mode === 'all' ||
                   (options.mode !== 'focused' && (options.otherCues || important.has(outcome.cue)));
-                if (audible && !muted && (outcome.accepted || !['turn/start','turn/end','tool/call','tool/result','approval/decided','compaction/start','compaction/end'].includes(frame.event.type))) {
-                  const ids = eventCandidates(frame.event,outcome.cue);
+                if (audible && !muted && action?.action!=='asked' && (outcome.accepted || !['turn/start','turn/end','tool/call','tool/result','approval/asked','approval/decided','compaction/start','compaction/end'].includes(frame.event.type))) {
                   // The real request supersedes the legacy tool-name approximation.
                   if (liveStatus === 'ready' && ids.includes('question') && (options.expandedSounds || ['synth',...CUES].includes(eventRules.snapshot().question?.cue))) continue;
                   notifyEvent(ids,outcome.cue,controller.signal);
@@ -500,13 +578,14 @@ window.__ModuleLoader__.load({
             reminder = createReminder({
               interval: result.settings.approvalReminder.intervalMs,
               repeat: result.settings.approvalReminder.enabled,
-              onReminder: kind => notifyEvent(kind === 'asked' ? ['approval'] : ['approval_reminder','approval'],'approval'),
+              onReminder: kind => notifyEvent(kind === 'asked' ? approvalIds : sc.event(null,['approval_reminder','approval'],{focused}),'approval'),
             });
             status = starterArchive ? 'starterLoaded' : 'loaded';
         }
         function enable(automatic = false) {
           if (!selected || disposed || loading || enabled) return;
           enabled = true;
+          stopUi?.ready?.();
           viewListeners.forEach(update => update());
           received = played = 0;
           status = 'connecting'; notify();
@@ -535,6 +614,8 @@ window.__ModuleLoader__.load({
           const ids = new Set([...views.values()].map(v => v.id));
           const next = ids.size === 1 ? ids.values().next().value : null;
           const changed = next !== focused;
+          if(next&&lastFocus&&lastFocus!==next)systemEvent(['ui_session_switch']);
+          if(next)lastFocus=next;
           focused = next;
           monitorAvailable = !!focused && [...views.values()].some(v => v.id === focused && v.available);
           if (changed && enabled) {
@@ -572,7 +653,8 @@ window.__ModuleLoader__.load({
         function setOption(key,value) {
           if (!Object.hasOwn(options,key) || !validOption(key,value)) return;
           options[key] = value; remember(key,value);
-          if (key === 'expandedSounds') syncLive();
+          if (['expandedSounds','adaptive','systemSounds'].includes(key)) syncLive();
+          if(key==='renderer'){fallback=false;background.stop();}
           if (key === 'monitor') viewListeners.forEach(update => update());
           if (enabled && ['mode','limit'].includes(key)) {
             if (options.mode === 'focused') stopAllSessions();
@@ -602,18 +684,18 @@ window.__ModuleLoader__.load({
             stopPreview(); const result = await player.playPreview(synth?.cue ?? cue,{gain,synth});
             if (!disposed) { feedback = result.status === 'played' ? '' : t(result.status === 'playback-error' ? 'blocked' : 'unsupported'); notify(); }
           }
-          const routing = {rules:eventRules.snapshot(),supported:wired,preview:previewCue, expanded:options.expandedSounds,toggle:()=>setOption('expandedSounds',!options.expandedSounds),
+          const routing = {rules:eventRules.snapshot(),supported:wired,preview:previewCue,canPreview:selected&&!loading&&!muted,classic:options.classic,expanded:options.expandedSounds,toggle:()=>setOption('expandedSounds',!options.expandedSounds),
             change(id,rule) {
               if (!eventRules.set(id,rule)) return;
-              remember('eventRules',eventRules.snapshot(),true); syncLive(); notify();
+              remember('eventRules',eventRules.snapshot(),true); syncLive(); if(id.startsWith('bgm.'))aggregateBackground(); notify();
             }};
-          return renderSettings({h,t,lang,routing,liveStatus,status,diagnostics:diagnostics(lang),enabled,loading,selected,muted,feedback,saveNotice,
+          return renderSettings({h,t,lang,routing,liveStatus,status,pulseView,fallback,diagnostics:diagnostics(lang),enabled,loading,selected,muted,feedback,saveNotice,
             builtIn,starterLoaded,customPack,restoreEnabled,nextBuiltIn:!!localDefaults.builtIn,useSystemLanguage,buses,player,
             profileNames,phase,personal,...options,monitorAvailable,scopeReady:!!focused,overflow,retryCount:retries.size,
             connected:[...sessions.values()].filter(s=>s.ready).length, targetCount:chosen.size,
             enable:()=>enable(),disable,choose,testOutput,setOption,
             toggleLanguage(){ useSystemLanguage = !useSystemLanguage; remember('systemLanguage',useSystemLanguage); notify(); },
-            toggleMute(){ muted = !muted; remember('muted', muted); syncLive(); stopPreview(); feedback = ''; if (muted) { background.stop(); player.stop(); phase = null; } else refreshBackground(); notify(); },
+            toggleMute(){ muted = !muted; remember('muted', muted); syncLive();syncPulse(); stopPreview(); feedback = ''; if (muted) { background.stop(); player.stop(); phase = null; } else refreshBackground(); notify(); },
             cancelRestore(){ restoreEnabled = false; remember('enabled',false); notify(); },
             setVolume(bus,value){ player.setBus(bus,value); remember(bus,player.getBus(bus),true); notify(); },
             setProfile(name){ player.setProfile(name); remember('profile',name); notify(); },
@@ -625,6 +707,7 @@ window.__ModuleLoader__.load({
         ctx.effect(() => {
           for (const bus of BUS_NAMES) player.setBus(bus, 1);
           const disposeLocales = Object.entries(dictionaries).map(([locale, dict]) => ctx.locale.register(namespace, locale, dict));
+          stopUi=installUiEvents({ctx,React,emit:systemEvent,active:()=>enabled&&!muted&&uiEnabled,networkActive:()=>enabled&&!muted});
           const stopReset = ctx.on('connection/reset', () => {
             if (disposed || (!enabled && status !== 'reconnect')) return;
             if (enabled) fail('reconnect');
@@ -644,7 +727,7 @@ window.__ModuleLoader__.load({
             }));
             offRoster.push(ctx.remote.$on('api-session/status', (sessionId, running) => {
               const entry = sessions.get(sessionId);
-              if (entry) notifyEvent(['session_status']);
+              if (entry) {sc.sync(sessionId,!!running);notifyEvent(['session_status']);}
               if (entry) { entry.running = !!running; chosen.set(sessionId,entry.running); aggregateBackground(); notifyActivity(); }
               else if (enabled && running && !faulted.has(sessionId)) queueRefresh();
             }));
@@ -660,6 +743,7 @@ window.__ModuleLoader__.load({
             if (saveTimer !== null) { clearTimeout(saveTimer); saveTimer = null; void flushPrefs(); }
             stopPreview();
             enabled = false;
+            stopUi();
             stopReset();
             offRoster.forEach((off) => off());
             disposeSlot();
@@ -668,6 +752,7 @@ window.__ModuleLoader__.load({
             stopAllSessions();
             rosterTicket?.abort();
             player.dispose();
+            music.dispose();
             background.dispose();
             reminder?.dispose();
             listeners.clear();

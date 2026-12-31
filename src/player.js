@@ -16,7 +16,7 @@ export function createPackPlayer({ rng = Math.random, now = Date.now, onError = 
   decode = data => Uint8Array.from(atob(data), c => c.charCodeAt(0)),
   makeBlob = (bytes, mime) => new Blob([bytes], { type: mime }),
   createUrl = blob => URL.createObjectURL(blob), revokeUrl = url => URL.revokeObjectURL(url),
-  makeAudio = url => new Audio(url) } = {}) {
+  makeAudio = url => new Audio(url), makeMusic } = {}) {
   let pack = null, userPack = null, starter = null, selector = null, generation = 0, loadSerial = 0, disposed = false;
   let profileName = DEFAULT_PROFILE;
   // Mixer replaces the single master volume. The old setVolume(v) call keeps
@@ -133,11 +133,12 @@ export function createPackPlayer({ rng = Math.random, now = Date.now, onError = 
     try {
       const bytes = synth ? synth.bytes : decode(asset.data);
       url = createUrl(makeBlob(bytes, synth ? 'audio/wav' : asset.mime));
-      audio = makeAudio(url);
+      audio = loop && makeMusic ? makeMusic({url,bytes,asset,makeAudio}) : makeAudio(url);
       // Set initial silence before play(), not after the browser starts audio.
       let fadeFactor = loop && fadeInMs > 0 ? 0 : 1;
       audio.volume = mixer.gainFor(cue) * gain * fadeFactor;
       audio.playbackRate = dynamic ? variant.rate[0] + (variant.rate[1] - variant.rate[0]) * rng() : 1;
+      if ('preservesPitch' in audio) audio.preservesPitch = loop;
       audio.loop = loop;
       // Preparation failures must not evict another track or lower the BGM.
       if (victim) victim.cancel();
@@ -168,6 +169,12 @@ export function createPackPlayer({ rng = Math.random, now = Date.now, onError = 
         }, Math.min(ms, 40));
       };
       entry = { cue, alert: ALERT_CUES.has(cue), loop, waitForSlot,
+        pulse(state) {
+          if (!loop || !active.has(entry)) return;
+          const rate = Number.isFinite(state.rate) ? Math.min(1.08, Math.max(.96,state.rate)) : 1;
+          if (Math.abs(audio.playbackRate-rate)>.0005 || rate===1 && audio.playbackRate!==1) audio.playbackRate=rate;
+          audio.setLayers?.(state);
+        },
         onPreempt(callback) { preempted = callback; return () => { if (preempted === callback) preempted = null; }; },
         setVolume(busGain) { audio.volume = busGain * gain * fadeFactor; },
         reapplyGain() { gain = scaledGain(); applyVolume(); },
@@ -257,13 +264,14 @@ export function createPackPlayer({ rng = Math.random, now = Date.now, onError = 
   }
   // Returns a stoppable track or null for unavailable/failed/cancelled playback.
   // A normal transition can fade out; immediate stop always releases synchronously.
-  async function startLoop(cue, { signal, fadeInMs = 0 } = {}) {
-    const result = await playInternal(cue, { dynamic: false, signal, fadeInMs }, true);
+  async function startLoop(cue, { signal, fadeInMs = 0, gain=1, synth } = {}) {
+    const result = await playInternal(cue, { dynamic: false, signal, fadeInMs, gain, synth }, true);
     // Media error events already notify onError; rejected startup needs notification here.
     if (result.status === 'playback-error' && result.error) {
       try { onError(result.error); } catch {} // An observer must not change the null result.
     }
     return result.status === 'played' ? result.track : null;
   }
-  return { load, loadStarter, loadVerifiedStarter, play, playPreview, startLoop, setVolume, setBus, getBus, setProfile, getProfile, clear, stop() { generation++; for (const waiter of [...slotWaiters]) waiter.abort(); stopAll(); pending.clear(); last.clear(); }, dispose() { if (!disposed) { clear(); disposed = true; mixer.dispose(); } } };
+  function pulse(state) { for (const entry of active) if (entry.loop) entry.pulse(state); }
+  return { load, loadStarter, loadVerifiedStarter, play, playPreview, startLoop, pulse, setVolume, setBus, getBus, setProfile, getProfile, clear, stop() { generation++; for (const waiter of [...slotWaiters]) waiter.abort(); stopAll(); pending.clear(); last.clear(); }, dispose() { if (!disposed) { clear(); disposed = true; mixer.dispose(); } } };
 }

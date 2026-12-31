@@ -33,5 +33,7 @@ assert.equal(second.expanded,false);
 assert.deepEqual({...second.rules.step_start},rule);
 assert(second.supported.has('step_start'));
 assert(second.supported.has('approval_reminder'));
+const directory=['a','b','c'].flatMap(key=>readFileSync(new URL(`../src/slots-${key}.txt`,import.meta.url),'utf8').trim().split(/\r?\n/).map(row=>row.split(/\s+/)[1]));
+assert.deepEqual([...second.supported].sort(),directory.sort());
 console.log('Remount passed; supported slots:',second.supported.size);
 dispose();
