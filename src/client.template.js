@@ -174,8 +174,8 @@ window.__ModuleLoader__.load({
             if(Number.isFinite(speed)&&speed>0){entry.sampleAt=performance.now();entry.tps=speed;entry.estimated=metrics.tps==null;}
             if(Number.isFinite(metrics?.agents))entry.agents=metrics.agents;
             if(!ids.length)return;
-            if(ids.includes('response_start'))entry.responding=true;
-            if(ids.some(key=>['model_finish','model_request','thinking_start'].includes(key)))entry.responding=false;
+            if(ids.includes('response_start')||ids.includes('typing'))entry.responding=true;
+            if(ids.some(key=>['model_finish','model_request','thinking_start','agent_idle','agent_error','tool_prepare'].includes(key)))entry.responding=false;
             ids=sc.event(id,ids,{focused});
             aggregateBackground();
             if (focused && focused !== id && options.mode !== 'all' && (options.mode === 'focused' || (!options.otherCues && !ids.includes('question')))) return;
@@ -358,7 +358,7 @@ window.__ModuleLoader__.load({
             const snap = entry.state.snapshot();
             const p = snap.phase === 'waiting' ? 'waiting' :
               options.monitor && id === focused && entry.running && [...views.values()].some(v => v.id === id && v.busy) ? 'executing' :
-              entry.responding && snap.phase==='thinking' ? 'responding' : snap.phase || (entry.running && entry.ready ? 'thinking' : null);
+              entry.responding && !snap.tools ? 'responding' : snap.phase || (entry.running && entry.ready ? 'thinking' : null);
             if (!p) continue;
             if (options.mode === 'active' && !focused && id === lastBackground) { next = p; owner = id; break; }
             if ((rank[next] ?? 0) < rank[p]) { next = p; owner = id; }
@@ -729,7 +729,7 @@ window.__ModuleLoader__.load({
             offRoster.push(ctx.remote.$on('api-session/status', (sessionId, running) => {
               const entry = sessions.get(sessionId);
               if (entry) {sc.sync(sessionId,!!running);notifyEvent(['session_status']);}
-              if (entry) { entry.running = !!running; chosen.set(sessionId,entry.running); aggregateBackground(); notifyActivity(); }
+              if (entry) { entry.running = !!running; if(!entry.running)entry.responding=false; chosen.set(sessionId,entry.running); aggregateBackground(); notifyActivity(); }
               else if (enabled && running && !faulted.has(sessionId)) queueRefresh();
             }));
           }

@@ -6,7 +6,7 @@ const voices = {
   shell: ['tool', -2], result: ['tool', 5], agent_return: ['agent', 7],
   retry: ['scan', -5], compact: ['write', -5], grant: ['approval', 4],
   offline: ['cancel', -4], online: ['agent', 5], response: ['write', 3],
-  ambient: ['tool', -7], 'bgm.responding': ['waiting', 0],
+  ambient: ['tool', -7], 'bgm.responding': ['thinking', 0],
 };
 const quiet = new Set(['read', 'write', 'shell', 'search', 'result', 'response', 'ambient']);
 export const STARTER_RULES = Object.freeze(Object.fromEntries(CUES.map(cue => {

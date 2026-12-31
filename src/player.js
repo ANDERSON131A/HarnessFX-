@@ -143,7 +143,7 @@ export function createPackPlayer({ rng = Math.random, now = Date.now, onError = 
       // Preparation failures must not evict another track or lower the BGM.
       if (victim) victim.cancel();
       // Previews are isolated: they never duck the buses behind them.
-      if (!preview) mixer.duck(mixer.busFor(cue));
+      if (!preview && synth?.family!=='mahjong') mixer.duck(mixer.busFor(cue));
       const superseded = new Promise(resolve => { cancel = () => resolve('superseded'); });
       let settleMedia;
       const mediaEnded = new Promise(resolve => { settleMedia = resolve; });
@@ -265,7 +265,12 @@ export function createPackPlayer({ rng = Math.random, now = Date.now, onError = 
   // Returns a stoppable track or null for unavailable/failed/cancelled playback.
   // A normal transition can fade out; immediate stop always releases synchronously.
   async function startLoop(cue, { signal, fadeInMs = 0, gain=1, synth } = {}) {
-    const result = await playInternal(cue, { dynamic: false, signal, fadeInMs, gain, synth }, true);
+    const options = { dynamic: false, signal, fadeInMs, gain, synth };
+    let result = await playInternal(cue, options, true);
+    // A crossfade can coincide with five short effects. Retry only while the phase owns its signal.
+    while (result.status==='busy' && signal && await waitForSlot(signal)) {
+      result = await playInternal(cue, options, true);
+    }
     // Media error events already notify onError; rejected startup needs notification here.
     if (result.status === 'playback-error' && result.error) {
       try { onError(result.error); } catch {} // An observer must not change the null result.

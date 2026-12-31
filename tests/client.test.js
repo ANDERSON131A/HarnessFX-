@@ -12,7 +12,7 @@ const pack = () => ({ format: 'harnessfx.soundpack', formatVersion: 1, basePack:
 const file = (value = pack()) => { const text = JSON.stringify(value); return { size: Buffer.byteLength(text), text: async () => text }; };
 const summary = (id, extra = {}) => ({ sessionId: id, blank: false, ...extra });
 
-function harness({ remote = true, failPlay = false, pendingPlay = false, items = [summary('s1')], AudioContext, settings, script = source } = {}) {
+function harness({ remote = true, failPlay = false, pendingPlay = false, items = [summary('s1')], AudioContext, settings, script = source, capture } = {}) {
   let registration, component, disposeEffect;
   const slots = [], localeDisposals = [], sounds = [], revoked = [], streams = [];
   const timers = new Map();
@@ -84,7 +84,7 @@ function harness({ remote = true, failPlay = false, pendingPlay = false, items =
     },
   };
   vm.runInNewContext(script, {
-    window: { __ModuleLoader__: { load(value) { registration = value; } } },
+    window: { capture, __ModuleLoader__: { load(value) { registration = value; } } },
     Audio: AudioMock, AudioContext, AbortController, Blob, TextEncoder, TextDecoder, atob, queueMicrotask,
     setTimeout(fn, delay) { const id = ++nextTimer; timers.set(id, { fn, delay, at: nowMs + Math.max(0, Number.isFinite(delay) ? delay : 0) }); return id; },
     clearTimeout(id) { timers.delete(id); },
@@ -204,6 +204,22 @@ test('file searches keep their scan cue immediately after another tool in classi
     const before=count();stream.push(event('tool/call',3,{turn:1,callId:'second',name}));await tick();
     assert.equal(count(),before+1,name);h.unmount();h.dispose();
   }
+});
+
+test('joining during typing starts one music loop; keys never duck it and idle ends it',async()=>{
+  let receive;
+  const h=harness({script:source.replace('const live = createLiveClient(', 'const live = window.capture('),capture(config){receive=config.receive;return {stop(){},follow(){}};}});
+  h.plugin.apply(h.ctx);h.render();const p=pack();p.rules['bgm.responding']=p.rules.start;
+  await h.choose(file(p));h.enable();await tick();
+  const stream=h.streamFor('s1');stream.push({type:'ready'});await tick();
+  receive('s1',['typing']);await tick();await h.advance(600);
+  const loops=()=>h.sounds.filter(s=>s.loop&&!s.paused);
+  assert.equal(loops().length,1);const music=loops()[0],level=music.volume;
+  assert(level>0);const count=h.sounds.length;
+  receive('s1',['typing']);await tick();assert.equal(h.sounds.length,count+1);
+  assert.equal(loops()[0],music);assert.equal(music.volume,level);
+  receive('s1',['agent_idle']);await tick();await h.advance(500);assert.equal(loops().length,0);
+  h.unmount();h.dispose();
 });
 
 test('empty roster recovers when a blank session starts running', async () => {

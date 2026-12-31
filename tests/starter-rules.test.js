@@ -12,7 +12,7 @@ test('every cue inherits a valid starter variant and remains selectable', () => 
   assert.deepEqual(pack.inheritedCues, []);
   assert.deepEqual(pack.unsupportedBuiltins, []);
   for (const cue of CUES) assert.equal(createSelector(pack).select(cue).status, 'selected');
-  assert.equal(pack.rules['bgm.responding'].variants[0].asset, pack.rules['bgm.waiting'].variants[0].asset);
+  assert.equal(pack.rules['bgm.responding'].variants[0].asset, pack.rules['bgm.thinking'].variants[0].asset);
   assert.ok(pack.rules.response.variants[0].gain < pack.rules.approval.variants[0].gain);
   assert.deepEqual(pack.rules['bgm.thinking'].variants[0].rate, [1, 1]);
   assert.ok(pack.rules.shell.variants[0].rate[1] < pack.rules.result.variants[0].rate[0]);
