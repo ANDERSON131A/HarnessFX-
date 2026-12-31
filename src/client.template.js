@@ -76,7 +76,7 @@ window.__ModuleLoader__.load({
         let loadEpoch = 0;
         let status = 'noFile';
         let partial = false, personal = false, customPack = false;
-        const options = { mode: 'active', limit: MAX_SESSIONS, otherCues: false, monitor: false, expandedSounds:false };
+        const options = { mode: 'active', limit: MAX_SESSIONS, otherCues: false, monitor: false, expandedSounds: true };
         const validOption = (key, value) => key === 'mode' ? ['active','focused','all'].includes(value)
           : key === 'limit' ? [1,4,8].includes(value) : typeof value === 'boolean';
         let focused = null, phase = null, overflow = 0, chosen = new Map();
@@ -138,6 +138,9 @@ window.__ModuleLoader__.load({
         function syncLive(){
           const rules = eventRules.snapshot();
           const wanted = enabled && !muted && !disposed && (options.expandedSounds || liveIds.some(id=>rules[id]?.gain > 0 && (rules[id].cue==='synth'||CUES.includes(rules[id].cue))));
+          if (wanted && (typeof fetch !== 'function' || typeof URLSearchParams !== 'function')) {
+            live.stop(); liveStatus = 'offline'; return;
+          }
           live.follow(wanted ? [...sessions.keys()].filter(id=>chosen.has(id)) : []);
         }
         function notifyEvent(ids, base, signal) {

@@ -23,10 +23,13 @@ function mount(){
   return walk(component({}));
 }
 const first=mount();
+assert.equal(first.expanded,true);
+first.toggle();
 const rule={cue:'complete',gain:.42,cooldown:420};
 first.change('step_start',rule);
 dispose();await new Promise(resolve=>setImmediate(resolve));
 const second=mount();
+assert.equal(second.expanded,false);
 assert.deepEqual({...second.rules.step_start},rule);
 assert(second.supported.has('step_start'));
 assert(second.supported.has('approval_reminder'));
